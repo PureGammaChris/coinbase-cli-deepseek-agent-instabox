@@ -72,8 +72,41 @@ out=$(STUB_X402_FETCH='{"asset":"BTC"}' bash "$X" fetch https://x402.glassnode.c
 assert_exit "$rc" 0 "放行 --commit：退出码 0"
 assert_contains "$out" '"asset":"BTC"' "放行 --commit：把取回的内容原样输出"
 assert_contains "$(cat "$STUB_LOG")" "x402 fetch" "放行 --commit：确实调用了接口"
-out=$(bash "$R" report 2>&1)
-assert_contains "$out" "X402:x402.glassnode.com" "放行 --commit：账本里记了这笔（审计）"
+JOURNAL=$(bash "$R" path)
+python3 - "$JOURNAL" <<'PYROWS'
+import json
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+reserved, outcome = [row for row in rows if row["event"] in {"reserve", "exec"}]
+assert reserved["result"] == "pending" and outcome["result"] == "ok"
+assert reserved["product"] == outcome["product"] == "X402:x402.glassnode.com"
+assert reserved["reservation_id"] == outcome["reservation_id"]
+assert Decimal(reserved["notional"]) == Decimal(outcome["notional"]) == Decimal("0.05")
+PYROWS
+assert_exit "$?" 0 "一次请求只预留一笔，结果审计链接到同一个预留"
+used=$(bash -c '. "$1/scripts/lib/config.sh"; . "$1/scripts/lib/risk.sh"; cb_risk_ledger usage' _ "$ROOT")
+assert_eq "$used" "0.05000000 1" "审计行不重复占用当天金额或每小时次数"
+
+err=$(STUB_X402_FETCH_RC=7 bash "$X" fetch https://fixture.invalid/data --max-amount 0.01 --commit 2>&1); rc=$?
+assert_exit "$rc" 6 "CLI 返回失败，包装命令仍返回失败"
+used=$(bash -c '. "$1/scripts/lib/config.sh"; . "$1/scripts/lib/risk.sh"; cb_risk_ledger usage' _ "$ROOT")
+assert_eq "$used" "0.06000000 2" "失败结果也保留预留，待人工核对"
+out=$(bash "$R" verify 2>&1)
+assert_exit "$?" 0 "含 x402 结果的账本哈希链校验通过"
+
+# 独立的正常请求遇到不可写账本时不得委托到外部 CLI。
+: > "$STUB_LOG"
+blocked="$TESTDIR/unavailable/config.json"
+mkdir -p "$TESTDIR/unavailable/journal.jsonl"
+out=$(CB_CONFIG="$blocked" bash "$X" fetch https://fixture.invalid/data --max-amount 0.01 --commit 2>&1); rc=$?
+assert_exit "$rc" 4 "储存失败时拒绝支付"
+assert_eq "$(cat "$STUB_LOG")" "" "储存失败时没有调用支付 CLI"
+
+out=$(bash "$X" fetch https://fixture.invalid/data --max-amount 0.0500001 2>&1); rc=$?
+assert_exit "$rc" 2 "不接受会让预留额度和原子单位不一致的金额"
 
 # ---------- 参数校验 ----------
 out=$(bash "$X" fetch 2>&1); rc=$?

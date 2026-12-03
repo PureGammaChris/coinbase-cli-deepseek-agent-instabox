@@ -118,14 +118,26 @@ case "$URL" in
   *) cb_die "资源 URL 必须带 http(s)://" ;;
 esac
 
-# 没给上限就按 0.01 USDC 兜底：这个数是"最小可能花费"，不是授权额度。
+# 没给上限就按 0.01 USDC。下发给 CLI 的额度必须和本地预留完全一致。
 EFFECTIVE_MAX=${MAX_AMOUNT:-0.01}
-case "$EFFECTIVE_MAX" in
-  ''|*[!0-9.]*) cb_die "--max-amount 要是数字（单位 USDC，例如 0.05）" ;;
-esac
+ATOMIC_MAX=$(python3 - "$EFFECTIVE_MAX" <<'PYAMOUNT'
+import re
+import sys
+
+value = sys.argv[1]
+if not re.fullmatch(r"(?:[0-9]{1,10}(?:\.[0-9]{0,6})?|\.[0-9]{1,6})", value):
+    sys.exit(1)
+whole, _, frac = value.partition(".")
+atomic = int(whole or "0") * 1_000_000 + int(frac.ljust(6, "0"))
+if atomic > (1 << 53) - 1:
+    sys.exit(1)
+print(atomic)
+PYAMOUNT
+) || cb_die "--max-amount 必须为有效 USDC 金额，最多 6 位小数" 2
 
 HOST=$(printf '%s' "$URL" | sed -e 's#^https\{0,1\}://##' -e 's#/.*##')
-CMD=(coinbase x402 fetch "resource=${URL}" "max_amount=$(printf '%s' "$EFFECTIVE_MAX" | python3 -c 'import sys; print(int(round(float(sys.stdin.read().strip())*1000000)))')")
+PRODUCT="X402:${HOST}"
+CMD=(coinbase x402 fetch "resource=${URL}" "max_amount=${ATOMIC_MAX}")
 
 if [ "$COMMIT" -eq 0 ]; then
   printf '%s将要执行（还没花钱）%s\n' "$CB_C_DIM" "$CB_C_OFF"
@@ -136,18 +148,23 @@ if [ "$COMMIT" -eq 0 ]; then
   exit 0
 fi
 
-# 花钱就是花钱：走和下单同一套闸门。
-if [ -x "$HERE/cb-risk.sh" ] || [ -f "$HERE/cb-risk.sh" ]; then
-  if ! bash "$HERE/cb-risk.sh" check "X402:${HOST}" BUY "$EFFECTIVE_MAX" x402; then
-    cb_die "被风控拒绝，未发起支付" 4
-  fi
-fi
-cb_risk_journal_add exec "X402:${HOST}" BUY x402 "$EFFECTIVE_MAX" submitted "x402 fetch" 2>/dev/null || true
+# 付费提交必须先在共享账本原子校验并持久化预留；不可回退到只检查额度。
+# shellcheck source=lib/risk.sh
+. "$HERE/lib/risk.sh" || cb_die "无法加载风控，未发起支付" 4
+RESERVATION=$(cb_risk_reserve "$PRODUCT" BUY "$EFFECTIVE_MAX" x402 cb-x402) ||
+  cb_die "风控拒绝或未能持久预留额度，未发起支付" 4
+RESERVATION_ID=$(printf '%s' "$RESERVATION" | cb_json_get reservation_id) || exit 4
+[ -n "$RESERVATION_ID" ] || cb_die "风控未返回预留编号，未发起支付" 4
+RESERVATION_META=$(printf '%s' "$RESERVATION" | python3 -c 'import json,sys; print(json.dumps({"reservation_id":json.load(sys.stdin)["reservation_id"]}))') || exit 4
+printf '风控预留 %s；执行后请核对账单再 reconcile。\n' "$RESERVATION_ID" >&2
 
 out=$("${CMD[@]}" 2>&1); rc=$?
+result=ok
+if [ "$rc" -ne 0 ]; then result=error; fi
+# 无论 CLI 返回何值，只有显式核对才能释放预留；关联审计不会重复计数。
+cb_risk_journal_add exec "$PRODUCT" BUY x402 "$EFFECTIVE_MAX" "$result" "CLI 退出码 ${rc}；保留预留直至核对" "$RESERVATION_META" ||
+  cb_die "请求已提交，但结果未能写入账本；预留仍在，请核对后再操作" 6
 if [ "$rc" -ne 0 ]; then
-  cb_risk_journal_add exec "X402:${HOST}" BUY x402 "$EFFECTIVE_MAX" error "退出码 ${rc}" 2>/dev/null || true
   cb_die "x402 支付/取回失败（退出码 ${rc}）：${out}" 6
 fi
-cb_risk_journal_add exec "X402:${HOST}" BUY x402 "$EFFECTIVE_MAX" ok "x402 fetch" 2>/dev/null || true
 printf '%s\n' "$out"

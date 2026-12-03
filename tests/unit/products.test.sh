@@ -99,9 +99,9 @@ for payload in '{"error":"temporarily unavailable"}' '{"accounts":[]}' '{"produc
     args=(--quote USD)
     if [ "$mode" = --json ]; then args+=(--json); fi
     STUB_PRODUCTS="$payload" bash "$S" "${args[@]}" > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
-    assert_exit "$rc" 4 "$mode：无效的产品列表应标记为接口失败（$payload）"
-    assert_eq "$(cat "$TESTDIR/out")" "" "$mode：失败时 stdout 为空"
-    assert_contains "$(cat "$TESTDIR/err")" "产品列表" "$mode：stderr 指出查询失败"
+    assert_exit "$rc" 4 "${mode}：无效的产品列表应标记为接口失败（${payload}）"
+    assert_eq "$(cat "$TESTDIR/out")" "" "${mode}：失败时 stdout 为空"
+    assert_contains "$(cat "$TESTDIR/err")" "产品列表" "${mode}：stderr 指出查询失败"
   done
 done
 

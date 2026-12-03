@@ -33,7 +33,7 @@ while [ $# -gt 0 ]; do
     --quote)  MODE="quote";   QUOTE=${2:?};  shift 2 ;;
     --ticker) MODE="ticker";  PRODUCT=${2:?}; shift 2 ;;
     --json)   JSON=1; shift ;;
-    -n|--limit) LIMIT=${2:?}; shift 2 ;;
+    -n|--limit) [ "$#" -ge 2 ] || cb_die "--limit 需要非负整数"; LIMIT=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     -*) cb_die "未知参数: $1（用 --help 看用法）" ;;
     *) PRODUCT=$1; shift ;;
@@ -132,21 +132,43 @@ show_ticker() {
 
 # ---------- 列表 / 搜索 ----------
 list_products() {
-  local raw
-  raw=$(coinbase products list 2>&1) || {
-    cb_bad "接口调用失败：$(printf '%s' "$raw" | grep -o '"errorMessage":"[^"]*"' | head -1 | sed 's/.*:"//;s/"$//')"
-    return 4
-  }
-  cb_is_json "$raw" || { cb_bad "返回的不是 JSON"; return 4; }
-  if [ "$JSON" -eq 1 ]; then printf '%s\n' "$raw"; return 0; fi
+  python3 - "$MODE" "${SEARCH:-}" "$QUOTE" "$LIMIT" "$JSON" <<'PY'
+import json, subprocess, sys
+mode, needle, quote, limit, json_mode = sys.argv[1:]
+try:
+    limit = int(limit)
+except ValueError:
+    limit = -1
+if limit < 0:
+    print("--limit 需要非负整数", file=sys.stderr)
+    raise SystemExit(2)
 
-  python3 - "$raw" "$MODE" "${SEARCH:-}" "$QUOTE" "$LIMIT" <<'PY'
-import json, sys
-raw, mode, needle, quote, limit = sys.argv[1], sys.argv[2], sys.argv[3].upper(), sys.argv[4].upper(), int(sys.argv[5])
-d = json.loads(raw)
-items = d.get("products") or d.get("accounts") or []
-if not isinstance(items, list):
-    print("返回结构不是预期的 products 列表", file=sys.stderr); raise SystemExit(4)
+try:
+    response = subprocess.run(["coinbase", "products", "list"], stdout=subprocess.PIPE)
+except OSError as exc:
+    print(f"接口调用失败：{exc}", file=sys.stderr)
+    raise SystemExit(4)
+try:
+    data = json.loads(response.stdout.decode("utf-8"))
+except (ValueError, RecursionError):
+    print("接口调用失败" if response.returncode else "产品列表不是合法 JSON", file=sys.stderr)
+    raise SystemExit(4)
+if response.returncode:
+    reason = data.get("errorMessage") if isinstance(data, dict) else None
+    print(f"接口调用失败：{reason}" if reason else "接口调用失败", file=sys.stderr)
+    raise SystemExit(4)
+items = data.get("products") if isinstance(data, dict) else None
+if not isinstance(items, list) or not all(
+    isinstance(item, dict) and isinstance(item.get("product_id"), str) and item["product_id"]
+    for item in items
+):
+    print("产品列表响应缺少有效的 products 数组", file=sys.stderr)
+    raise SystemExit(4)
+if json_mode == "1":
+    sys.stdout.buffer.write(response.stdout)
+    raise SystemExit(0)
+
+needle, quote = needle.upper(), quote.upper()
 
 if mode == "search":
     sel = [p for p in items if needle in str(p.get("product_id", "")).upper()]

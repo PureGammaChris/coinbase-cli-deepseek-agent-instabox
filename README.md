@@ -1,6 +1,6 @@
 # coinbase-cli-deepseek-agent-instabox
 
-[![CI](https://github.com/xxxxxxxwater/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml/badge.svg)](https://github.com/xxxxxxxwater/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml)
+[![CI](https://github.com/xxxxxwater/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml/badge.svg)](https://github.com/xxxxxwater/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml)
 [![version](https://img.shields.io/badge/version-1.1.0-blue.svg)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -80,7 +80,7 @@ coinbase-stack.service  (oneshot, 开机执行)
 ## 一键安装
 
 ```bash
-git clone https://github.com/xxxxxxxwater/coinbase-cli-deepseek-agent-instabox.git && cd coinbase-cli-deepseek-agent-instabox
+git clone https://github.com/xxxxxwater/coinbase-cli-deepseek-agent-instabox.git && cd coinbase-cli-deepseek-agent-instabox
 ./install.sh                                        # 装到 ~/.local/bin
 ./install.sh --systemd --key-file ~/cdp_api_key.json --portfolio <uuid>
 ```

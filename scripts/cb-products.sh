@@ -133,20 +133,31 @@ show_ticker() {
 # ---------- 列表 / 搜索 ----------
 list_products() {
   local raw
-  raw=$(coinbase products list 2>&1) || {
+  raw=$(coinbase products list) || {
     cb_bad "接口调用失败：$(printf '%s' "$raw" | grep -o '"errorMessage":"[^"]*"' | head -1 | sed 's/.*:"//;s/"$//')"
     return 4
   }
-  cb_is_json "$raw" || { cb_bad "返回的不是 JSON"; return 4; }
-  if [ "$JSON" -eq 1 ]; then printf '%s\n' "$raw"; return 0; fi
-
   python3 -c '
 import json, sys
-mode, needle, quote, limit = sys.argv[1], sys.argv[2].upper(), sys.argv[3].upper(), int(sys.argv[4])
-d = json.load(sys.stdin)
-items = d.get("products") or d.get("accounts") or []
-if not isinstance(items, list):
-    print("返回结构不是预期的 products 列表", file=sys.stderr); raise SystemExit(4)
+mode, needle, quote, limit, json_mode = sys.argv[1:]
+raw = sys.stdin.read()
+try:
+    data = json.loads(raw)
+except ValueError:
+    print("产品列表不是合法 JSON", file=sys.stderr)
+    raise SystemExit(4)
+items = data.get("products") if isinstance(data, dict) else None
+if not isinstance(items, list) or not all(
+    isinstance(item, dict) and isinstance(item.get("product_id"), str) and item["product_id"]
+    for item in items
+):
+    print("产品列表响应缺少有效的 products 数组", file=sys.stderr)
+    raise SystemExit(4)
+if json_mode == "1":
+    sys.stdout.write(raw)
+    raise SystemExit(0)
+
+needle, quote, limit = needle.upper(), quote.upper(), int(limit)
 
 if mode == "search":
     sel = [p for p in items if needle in str(p.get("product_id", "")).upper()]
@@ -170,7 +181,7 @@ for i in range(0, len(names), 4):
 if total > len(shown):
     print()
     print(f"  用 -n {total} 看全部，或 --search <关键词> 缩小范围")
-' "$MODE" "${SEARCH:-}" "$QUOTE" "$LIMIT" <<< "$raw"
+' "$MODE" "${SEARCH:-}" "$QUOTE" "$LIMIT" "$JSON" <<< "$raw"
 }
 
 case "$MODE" in

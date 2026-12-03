@@ -71,13 +71,14 @@ out=$(bash "$S" --nope 2>&1); rc=$?
 assert_exit "$rc" 2 "未知参数：退出码 2"
 assert_contains "$out" "未知参数" "未知参数：给出提示"
 
-
 # 真实产品目录可能超过 Linux 的单参数长度限制；桩从文件读，避免测试自己先撞限。
 mkdir "$TESTDIR/catalog-bin"
 cat > "$TESTDIR/catalog-bin/coinbase" <<'STUB'
 #!/usr/bin/env bash
 [ "$1 $2" = "products list" ] || exit 1
+if [ -n "${CATALOG_WARNING:-}" ]; then printf '%s\n' "$CATALOG_WARNING" >&2; fi
 cat "$CATALOG_FILE"
+exit "${CATALOG_EXIT:-0}"
 STUB
 chmod +x "$TESTDIR/catalog-bin/coinbase"
 export CATALOG_FILE="$TESTDIR/catalog.json"
@@ -92,5 +93,28 @@ FIXTURE
 out=$(PATH="$TESTDIR/catalog-bin:$PATH" bash "$S" --search TEST04999 2>&1); rc=$?
 assert_exit "$rc" 0 "大目录也能搜索"
 assert_contains "$out" "TEST04999-USD" "能找到大目录末尾的产品"
+
+for payload in '{"error":"temporarily unavailable"}' '{"accounts":[]}' '{"products":null}' '{"products":[null]}' '{"products":[{}]}' '[]' 'not json'; do
+  for mode in --quote --json; do
+    args=(--quote USD)
+    if [ "$mode" = --json ]; then args+=(--json); fi
+    STUB_PRODUCTS="$payload" bash "$S" "${args[@]}" > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+    assert_exit "$rc" 4 "$mode：无效的产品列表应标记为接口失败（$payload）"
+    assert_eq "$(cat "$TESTDIR/out")" "" "$mode：失败时 stdout 为空"
+    assert_contains "$(cat "$TESTDIR/err")" "产品列表" "$mode：stderr 指出查询失败"
+  done
+done
+
+printf '%s\n' '{ "products": [] }' > "$CATALOG_FILE"
+PATH="$TESTDIR/catalog-bin:$PATH" CATALOG_WARNING="CLI warning" bash "$S" --json --quote USD \
+  > "$TESTDIR/empty" 2> "$TESTDIR/warning"; rc=$?
+assert_exit "$rc" 0 "空目录与 stderr 警告可以同时出现"
+assert_eq "$(cat "$TESTDIR/empty")" '{ "products": [] }' "JSON 模式原样输出合法空目录"
+assert_contains "$(cat "$TESTDIR/warning")" "CLI warning" "保留 CLI 的 stderr 诊断"
+
+PATH="$TESTDIR/catalog-bin:$PATH" CATALOG_EXIT=1 bash "$S" --json --quote USD \
+  > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+assert_exit "$rc" 4 "CLI 失败即使输出了合法 JSON 也要退出 4"
+assert_eq "$(cat "$TESTDIR/out")" "" "CLI 失败时不暴露部分目录结果"
 
 finish

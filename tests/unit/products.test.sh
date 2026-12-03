@@ -112,6 +112,35 @@ assert_exit "$rc" 0 "空目录与 stderr 警告可以同时出现"
 assert_eq "$(cat "$TESTDIR/empty")" '{ "products": [] }' "JSON 模式原样输出合法空目录"
 assert_contains "$(cat "$TESTDIR/warning")" "CLI warning" "保留 CLI 的 stderr 诊断"
 
+# JSON 输出保留原始字节；先经过 shell 变量会丢掉 NUL 和末尾换行。
+printf '%s' '{"products":[]}' > "$CATALOG_FILE"
+PATH="$TESTDIR/catalog-bin:$PATH" bash "$S" --json --quote USD > "$TESTDIR/out"; rc=$?
+assert_exit "$rc" 0 "无末尾换行的 JSON 合法"
+cmp -s "$CATALOG_FILE" "$TESTDIR/out"; rc=$?
+assert_exit "$rc" 0 "JSON 输出与 CLI 字节完全一致"
+
+printf '%s\000' '{"products":[]}' > "$CATALOG_FILE"
+for mode in --quote --json; do
+  args=(--quote USD)
+  if [ "$mode" = --json ]; then args+=(--json); fi
+  PATH="$TESTDIR/catalog-bin:$PATH" bash "$S" "${args[@]}" > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+  assert_exit "$rc" 4 "${mode}：JSON 后的 NUL 必须被拒绝"
+  assert_eq "$(cat "$TESTDIR/out")" "" "${mode}：不返回经过修改的目录"
+done
+
+for mode in --quote --json; do
+  args=(--quote USD)
+  if [ "$mode" = --json ]; then args+=(--json); fi
+  for limit in invalid -1; do
+    PATH="$TESTDIR/catalog-bin:$PATH" CATALOG_EXIT=1 bash "$S" "${args[@]}" --limit "$limit" > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+    assert_exit "$rc" 2 "${mode}：无效 --limit $limit 优先返回用法错误"
+    assert_eq "$(cat "$TESTDIR/out")" "" "${mode}：无效 --limit 不输出目录"
+  done
+done
+bash "$S" --limit > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+assert_exit "$rc" 2 "缺少 --limit 参数返回用法错误"
+
+printf '%s\n' '{ "products": [] }' > "$CATALOG_FILE"
 PATH="$TESTDIR/catalog-bin:$PATH" CATALOG_EXIT=1 bash "$S" --json --quote USD \
   > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
 assert_exit "$rc" 4 "CLI 失败即使输出了合法 JSON 也要退出 4"

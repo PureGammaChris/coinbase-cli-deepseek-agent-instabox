@@ -33,7 +33,7 @@ while [ $# -gt 0 ]; do
     --quote)  MODE="quote";   QUOTE=${2:?};  shift 2 ;;
     --ticker) MODE="ticker";  PRODUCT=${2:?}; shift 2 ;;
     --json)   JSON=1; shift ;;
-    -n|--limit) LIMIT=${2:?}; shift 2 ;;
+    -n|--limit) [ "$#" -ge 2 ] || cb_die "--limit 需要非负整数"; LIMIT=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     -*) cb_die "未知参数: $1（用 --help 看用法）" ;;
     *) PRODUCT=$1; shift ;;
@@ -132,19 +132,30 @@ show_ticker() {
 
 # ---------- 列表 / 搜索 ----------
 list_products() {
-  local raw
-  raw=$(coinbase products list) || {
-    cb_bad "接口调用失败：$(printf '%s' "$raw" | grep -o '"errorMessage":"[^"]*"' | head -1 | sed 's/.*:"//;s/"$//')"
-    return 4
-  }
-  python3 -c '
-import json, sys
+  python3 - "$MODE" "${SEARCH:-}" "$QUOTE" "$LIMIT" "$JSON" <<'PY'
+import json, subprocess, sys
 mode, needle, quote, limit, json_mode = sys.argv[1:]
-raw = sys.stdin.read()
 try:
-    data = json.loads(raw)
+    limit = int(limit)
 except ValueError:
-    print("产品列表不是合法 JSON", file=sys.stderr)
+    limit = -1
+if limit < 0:
+    print("--limit 需要非负整数", file=sys.stderr)
+    raise SystemExit(2)
+
+try:
+    response = subprocess.run(["coinbase", "products", "list"], stdout=subprocess.PIPE)
+except OSError as exc:
+    print(f"接口调用失败：{exc}", file=sys.stderr)
+    raise SystemExit(4)
+try:
+    data = json.loads(response.stdout.decode("utf-8"))
+except (ValueError, RecursionError):
+    print("接口调用失败" if response.returncode else "产品列表不是合法 JSON", file=sys.stderr)
+    raise SystemExit(4)
+if response.returncode:
+    reason = data.get("errorMessage") if isinstance(data, dict) else None
+    print(f"接口调用失败：{reason}" if reason else "接口调用失败", file=sys.stderr)
     raise SystemExit(4)
 items = data.get("products") if isinstance(data, dict) else None
 if not isinstance(items, list) or not all(
@@ -154,10 +165,10 @@ if not isinstance(items, list) or not all(
     print("产品列表响应缺少有效的 products 数组", file=sys.stderr)
     raise SystemExit(4)
 if json_mode == "1":
-    sys.stdout.write(raw)
+    sys.stdout.buffer.write(response.stdout)
     raise SystemExit(0)
 
-needle, quote, limit = needle.upper(), quote.upper(), int(limit)
+needle, quote = needle.upper(), quote.upper()
 
 if mode == "search":
     sel = [p for p in items if needle in str(p.get("product_id", "")).upper()]
@@ -181,7 +192,7 @@ for i in range(0, len(names), 4):
 if total > len(shown):
     print()
     print(f"  用 -n {total} 看全部，或 --search <关键词> 缩小范围")
-' "$MODE" "${SEARCH:-}" "$QUOTE" "$LIMIT" "$JSON" <<< "$raw"
+PY
 }
 
 case "$MODE" in

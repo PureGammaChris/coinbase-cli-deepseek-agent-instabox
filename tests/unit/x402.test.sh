@@ -92,6 +92,7 @@ assert_eq "$used" "0.05000000 1" "审计行不重复占用当天金额或每小�
 
 err=$(STUB_X402_FETCH_RC=7 bash "$X" fetch https://fixture.invalid/data --max-amount 0.01 --commit 2>&1); rc=$?
 assert_exit "$rc" 6 "CLI 返回失败，包装命令仍返回失败"
+assert_contains "$err" "退出码 7" "CLI 错误保留实际退出码"
 used=$(bash -c '. "$1/scripts/lib/config.sh"; . "$1/scripts/lib/risk.sh"; cb_risk_ledger usage' _ "$ROOT")
 assert_eq "$used" "0.06000000 2" "失败结果也保留预留，待人工核对"
 out=$(bash "$R" verify 2>&1)

@@ -140,10 +140,10 @@ list_products() {
   cb_is_json "$raw" || { cb_bad "返回的不是 JSON"; return 4; }
   if [ "$JSON" -eq 1 ]; then printf '%s\n' "$raw"; return 0; fi
 
-  python3 - "$raw" "$MODE" "${SEARCH:-}" "$QUOTE" "$LIMIT" <<'PY'
+  python3 -c '
 import json, sys
-raw, mode, needle, quote, limit = sys.argv[1], sys.argv[2], sys.argv[3].upper(), sys.argv[4].upper(), int(sys.argv[5])
-d = json.loads(raw)
+mode, needle, quote, limit = sys.argv[1], sys.argv[2].upper(), sys.argv[3].upper(), int(sys.argv[4])
+d = json.load(sys.stdin)
 items = d.get("products") or d.get("accounts") or []
 if not isinstance(items, list):
     print("返回结构不是预期的 products 列表", file=sys.stderr); raise SystemExit(4)
@@ -170,7 +170,7 @@ for i in range(0, len(names), 4):
 if total > len(shown):
     print()
     print(f"  用 -n {total} 看全部，或 --search <关键词> 缩小范围")
-PY
+' "$MODE" "${SEARCH:-}" "$QUOTE" "$LIMIT" <<< "$raw"
 }
 
 case "$MODE" in

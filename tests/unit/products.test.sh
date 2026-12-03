@@ -71,4 +71,26 @@ out=$(bash "$S" --nope 2>&1); rc=$?
 assert_exit "$rc" 2 "未知参数：退出码 2"
 assert_contains "$out" "未知参数" "未知参数：给出提示"
 
+
+# 真实产品目录可能超过 Linux 的单参数长度限制；桩从文件读，避免测试自己先撞限。
+mkdir "$TESTDIR/catalog-bin"
+cat > "$TESTDIR/catalog-bin/coinbase" <<'STUB'
+#!/usr/bin/env bash
+[ "$1 $2" = "products list" ] || exit 1
+cat "$CATALOG_FILE"
+STUB
+chmod +x "$TESTDIR/catalog-bin/coinbase"
+export CATALOG_FILE="$TESTDIR/catalog.json"
+python3 - "$CATALOG_FILE" <<'FIXTURE'
+import json, sys
+with open(sys.argv[1], "w") as f:
+    json.dump({"products": [
+        {"product_id": f"TEST{i:05}-USD", "quote_currency_id": "USD"}
+        for i in range(5000)
+    ]}, f)
+FIXTURE
+out=$(PATH="$TESTDIR/catalog-bin:$PATH" bash "$S" --search TEST04999 2>&1); rc=$?
+assert_exit "$rc" 0 "大目录也能搜索"
+assert_contains "$out" "TEST04999-USD" "能找到大目录末尾的产品"
+
 finish

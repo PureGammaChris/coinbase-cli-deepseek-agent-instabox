@@ -114,6 +114,7 @@ check_cumulative_limit() {
   local limit_key=$1 limit_value=$2 first_cli_status=$3 first_exit=$4 reason=$5
   local case_dir="$TESTDIR/${limit_key}-${first_cli_status}"
   local CB_CONFIG="$case_dir/config.json" STUB_LOG="$case_dir/calls.log"
+  export CB_CONFIG STUB_LOG
   local second_output rc
   mkdir -p "$case_dir"
   : > "$STUB_LOG"

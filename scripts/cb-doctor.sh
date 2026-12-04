@@ -330,21 +330,23 @@ print(e.get("ANTHROPIC_BASE_URL", ""))' 2>/dev/null)
 fi
 
 # ---------- 10. 可选：Telegram 中继器 ----------
+check_service() {
+  local unit=$1 check=$2 active_msg=$3 hint=${4:-} properties load_state state
+  properties=$(systemctl show --property=LoadState,ActiveState "$unit" 2>/dev/null) || return 0
+  load_state=$(sed -n 's/^LoadState=//p' <<< "$properties")
+  case "$load_state" in ''|not-found) return 0 ;; esac
+  state=$(sed -n 's/^ActiveState=//p' <<< "$properties")
+  if [ "$state" = active ]; then
+    record ok "$check" "$active_msg"
+  else
+    record warn "$check" "$unit ${state:-unknown}" "$hint"
+  fi
+}
+
 if command -v systemctl >/dev/null; then
-  if st=$(systemctl is-active tg-agent 2>/dev/null); then
-    if [ "$st" = "active" ]; then
-      record ok relay.tg "tg-agent active"
-    else
-      record warn relay.tg "tg-agent ${st}"
-    fi
-  fi
-  if st=$(systemctl is-active coinbase-stack 2>/dev/null); then
-    if [ "$st" = "active" ]; then
-      record ok relay.stack "coinbase-stack active（开机自检已通过）"
-    else
-      record warn relay.stack "coinbase-stack ${st}" "journalctl -u coinbase-stack -n 50"
-    fi
-  fi
+  check_service tg-agent relay.tg "tg-agent active"
+  check_service coinbase-stack relay.stack "coinbase-stack active（开机自检已通过）" \
+    "journalctl -u coinbase-stack -n 50"
 fi
 
 # ---------- 输出 ----------

@@ -117,4 +117,34 @@ STUB_SKILLS="No bundled skills found." HOME="$TESTDIR/home" CB_DOCTOR_SKIP_NET=1
 assert_contains "$(cat "$TESTDIR/sk.txt")" "skills.bundled" "谎报时仍然报这一项"
 assert_contains "$(cat "$TESTDIR/sk.txt")" "import.meta.url" "解释根因"
 
+echo "systemd：仅检查已安装服务，失败和停止均需告警"
+cat > "$STUB_DIR/systemctl" <<'STUB'
+#!/usr/bin/env bash
+unit=${!#}
+case "$unit" in
+  tg-agent) state=${TG_STATE:-failed} ;;
+  coinbase-stack) state=${STACK_STATE:-inactive} ;;
+  *) exit 1 ;;
+esac
+case "$1" in
+  show)
+    if [ "$state" = missing ]; then
+      printf 'LoadState=not-found\nActiveState=inactive\n'
+    else
+      printf 'LoadState=loaded\nActiveState=%s\n' "$state"
+    fi ;;
+  is-active)
+    printf '%s\n' "$state"
+    [ "$state" = active ] || exit 3 ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$STUB_DIR/systemctl"
+out=$(bash "$DOC" --quiet)
+assert_contains "$out" "tg-agent failed" "已安装的中继服务失败时发出告警"
+assert_contains "$out" "coinbase-stack inactive" "已安装的自检服务停止时发出告警"
+out=$(TG_STATE=active STACK_STATE=missing bash "$DOC")
+assert_contains "$out" "tg-agent active" "运行中的中继服务通过"
+assert_not_contains "$out" "relay.stack" "未安装的可选服务不告警"
+
 finish

@@ -109,6 +109,28 @@ assert_eq "$(cat "$STUB_LOG")" "" "储存失败时没有调用支付 CLI"
 out=$(bash "$X" fetch https://fixture.invalid/data --max-amount 0.0500001 2>&1); rc=$?
 assert_exit "$rc" 2 "不接受会让预留额度和原子单位不一致的金额"
 
+# 每组从空账本开始，两次请求共用同一配置和 CLI 桩调用日志。
+check_cumulative_limit() {
+  local limit_key=$1 limit_value=$2 first_cli_status=$3 first_exit=$4 reason=$5
+  local case_dir="$TESTDIR/${limit_key}-${first_cli_status}"
+  local CB_CONFIG="$case_dir/config.json" STUB_LOG="$case_dir/calls.log"
+  local second_output rc
+  mkdir -p "$case_dir"
+  : > "$STUB_LOG"
+  bash "$R" set "$limit_key" "$limit_value" >/dev/null 2>&1
+  assert_exit "$?" 0 "$limit_key：设置限额"
+
+  STUB_X402_FETCH_RC="$first_cli_status" bash "$X" fetch https://fixture.invalid/first --max-amount 0.04 --commit >/dev/null 2>&1
+  assert_exit "$?" "$first_exit" "$limit_key：首次请求返回预期状态"
+  second_output=$(bash "$X" fetch https://fixture.invalid/second --max-amount 0.04 --commit 2>&1); rc=$?
+  assert_exit "$rc" 4 "$limit_key：累计触及限额后拒绝第二次请求"
+  assert_contains "$second_output" "$reason" "$limit_key：报告实际触发的限额"
+  assert_eq "$(cat "$STUB_LOG")" "x402 fetch resource=https://fixture.invalid/first max_amount=40000" "$limit_key：只有首次请求到达 CLI 桩"
+}
+check_cumulative_limit max_daily_usd 0.05 0 0 "当日上限"
+check_cumulative_limit max_orders_per_hour 1 0 0 "每小时上限"
+check_cumulative_limit max_orders_per_hour 1 7 6 "每小时上限"
+
 # ---------- 参数校验 ----------
 out=$(bash "$X" fetch 2>&1); rc=$?
 assert_exit "$rc" 2 "fetch 不带 URL：退出码 2"

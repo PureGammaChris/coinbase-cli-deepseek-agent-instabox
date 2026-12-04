@@ -119,14 +119,14 @@ check_cumulative_limit() {
   mkdir -p "$case_dir"
   : > "$STUB_LOG"
   bash "$R" set "$limit_key" "$limit_value" >/dev/null 2>&1
-  assert_exit "$?" 0 "$limit_key：设置限额"
+  assert_exit "$?" 0 "${limit_key}：设置限额"
 
   STUB_X402_FETCH_RC="$first_cli_status" bash "$X" fetch https://fixture.invalid/first --max-amount 0.04 --commit >/dev/null 2>&1
-  assert_exit "$?" "$first_exit" "$limit_key：首次请求返回预期状态"
+  assert_exit "$?" "$first_exit" "${limit_key}：首次请求返回预期状态"
   second_output=$(bash "$X" fetch https://fixture.invalid/second --max-amount 0.04 --commit 2>&1); rc=$?
-  assert_exit "$rc" 4 "$limit_key：累计触及限额后拒绝第二次请求"
-  assert_contains "$second_output" "$reason" "$limit_key：报告实际触发的限额"
-  assert_eq "$(cat "$STUB_LOG")" "x402 fetch resource=https://fixture.invalid/first max_amount=40000" "$limit_key：只有首次请求到达 CLI 桩"
+  assert_exit "$rc" 4 "${limit_key}：累计触及限额后拒绝第二次请求"
+  assert_contains "$second_output" "$reason" "${limit_key}：报告实际触发的限额"
+  assert_eq "$(cat "$STUB_LOG")" "x402 fetch resource=https://fixture.invalid/first max_amount=40000" "${limit_key}：只有首次请求到达 CLI 桩"
 }
 check_cumulative_limit max_daily_usd 0.05 0 0 "当日上限"
 check_cumulative_limit max_orders_per_hour 1 0 0 "每小时上限"

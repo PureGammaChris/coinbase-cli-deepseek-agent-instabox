@@ -84,7 +84,11 @@ fi
 
 # ---------- 2. CLI ----------
 if command -v coinbase >/dev/null; then
-  record ok cli.coinbase "$(coinbase --version 2>/dev/null | tr -d '\n' | sed 's/^coinbase \+//')"
+  if version=$(coinbase --version 2>/dev/null) && [ -n "$version" ]; then
+    record ok cli.coinbase "$(printf '%s' "$version" | tr -d '\n' | sed 's/^coinbase[[:space:]][[:space:]]*//')"
+  else
+    record fail cli.coinbase "coinbase --version 未成功返回版本"
+  fi
 else
   record fail cli.coinbase "没装 coinbase" "sudo npm i -g @coinbase/coinbase-cli"
 fi
@@ -194,14 +198,19 @@ PY
 fi
 
 # ---------- 6. CLI 环境是否指向 live ----------
-envout=$(coinbase env 2>&1)
-if printf '%s' "$envout" | grep -q '^\* live\|live'; then
+if ! envout=$(coinbase env 2>/dev/null); then
+  record fail cli.env "无法读取 coinbase 当前环境"
+elif active_env=$(printf '%s\n' "$envout" | awk '$1 == "*" { ++count; line = $0 }
+  END { if (count != 1) exit 1; print line }') &&
+  printf '%s\n' "$active_env" | grep -Eq '^[[:space:]]*\*[[:space:]]+live([[:space:]]|$)'; then
   record ok cli.env "环境：live"
+  # CLI 表格将标识放在末列；也接受旧版的 Key: 提示，但不输出标识本身。
+  if [[ "$active_env" != *'(no key)'* ]] && printf '%s\n' "$active_env" |
+    grep -Eqi 'Key:[[:space:]]+[^[:space:]]|[[:space:]]organizations/[^[:space:]]+/apiKeys/[^[:space:]]+|[[:space:]][^[:space:]]+\.\.\.[[:space:]]*$'; then
+    record ok cli.keyid "已装载 key"
+  fi
 else
   record fail cli.env "没有配置成 live" "coinbase env live --key-file ${KEY} --allow-plaintext-secrets"
-fi
-if printf '%s' "$envout" | grep -qi 'key.*\.\.\.\|Key '; then
-  record ok cli.keyid "已装载 key"
 fi
 
 # ---------- 7. 连通性：权限接口 ----------

@@ -88,6 +88,20 @@ row = next((item for item in json.load(sys.stdin)["checks"] if item["check"] == 
 print(row.get(sys.argv[2], "missing"))' "$1" "${2:-status}"
 }
 
+echo "CLI 环境：只识别实际选中的环境，失败输出不当作成功"
+out=$(STUB_ENV_OUT=$'  live  Key: abc…xyz\n* sandbox  (no key)' bash "$DOC" --json)
+assert_eq "$(check_result cli.env <<< "$out")" fail "存在 live 但选中 sandbox 时不能通过"
+assert_eq "$(check_result cli.keyid <<< "$out")" missing "未选中环境的 key 不算已装载"
+out=$(STUB_ENV_OUT='* live  Key: abc…xyz' STUB_ENV_RC=7 STUB_VERSION_RC=8 bash "$DOC" --json)
+assert_eq "$(check_result cli.coinbase <<< "$out")" fail "能找到二进制但无法成功运行不算通过"
+assert_eq "$(check_result cli.env <<< "$out")" fail "环境 CLI 非零退出不算通过"
+out=$(STUB_ENV_OUT='* live-alt  (no key)' STUB_ENV_ERR='Try running coinbase env live' bash "$DOC" --json)
+assert_eq "$(check_result cli.env <<< "$out")" fail "live-alt 和 stderr 安装建议都不是 live"
+out=$(STUB_ENV_OUT=$'  sandbox — — (no key)\n* live https://example.invalid — organizations/o/apiKeys/key' bash "$DOC" --json)
+assert_eq "$(check_result cli.env <<< "$out")" ok "接受官方 CLI 当前的表格行"
+assert_eq "$(check_result cli.keyid <<< "$out")" ok "只识别所选环境的 key"
+assert_not_contains "$out" 'organizations/o/apiKeys/key' "报告不打印 key ID 本文"
+
 echo "权限和余额必须同时检查 CLI 退出码与合法响应形状"
 out=$(STUB_PERM='{"error":{"can_view":true}}' STUB_BALANCE='{"accounts":null}' bash "$DOC" --json)
 assert_eq "$(check_result api.permissions <<< "$out")" fail "错误对象里的 can_view 不算通过"

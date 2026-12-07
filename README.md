@@ -88,6 +88,8 @@ git clone https://github.com/xxxxxxxwater/coinbase-cli-deepseek-agent-instabox.g
 装完直接 `cb-doctor.sh` 看还差什么。不想让它动的东西它不碰：
 不写你的 CDP 私钥、不改 agent 配置、不动已有 systemd 单元。
 
+权限和余额这两项只读探测默认各等 15 秒；网络较慢时可用 `CB_DOCTOR_CLI_TIMEOUT=30 cb-doctor.sh --json` 调整。
+
 ## 快速开始
 
 **前置条件**：Linux + systemd、Node ≥ 22、一把 **ECDSA (ES256)** 的 CDP API key、一个 Telegram bot。

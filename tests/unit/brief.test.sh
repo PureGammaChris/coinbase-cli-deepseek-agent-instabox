@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cb-brief.sh 的行为测试：四段都在、顺序固定、缺一段必须说出来而不是静默省略。
+# cb-brief.sh 的行为测试：五段都在、顺序固定、缺一段必须说出来而不是静默省略。
 set -uo pipefail
 . "$(dirname "$0")/../helper.sh"
 setup
@@ -9,8 +9,10 @@ export XDG_CACHE_HOME="$TESTDIR/cache"
 export COINBASE_PORTFOLIO_ID="11111111-1111-1111-1111-111111111111"
 
 FIX="$TESTDIR/feeds"; mkdir -p "$FIX"
+# 市场段默认开启；固定所有外部输入，避免单元测试隐式出网。
+export CB_MARKET_FIXTURE_DIR="$FIX"
 python3 - "$FIX" <<'PY'
-import os, sys, time
+import json, os, sys, time
 d = sys.argv[1]; now = time.time()
 def rfc(o): return time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(now - o))
 an = "".join(
@@ -19,15 +21,27 @@ an = "".join(
     for i in range(5))
 open(os.path.join(d, "sec_press.xml"), "w").write(
     f'<?xml version="1.0"?><rss version="2.0"><channel><title>S</title>{an}</channel></rss>')
+market = {
+    "fng": {"data": [{"value": "30", "value_classification": "Fear"}]},
+    "global": {"data": {"total_market_cap": {"usd": 2_000_000_000_000}}},
+    "stablecoins": {"peggedAssets": [{"circulating": {"peggedUSD": 120_000_000_000}}]},
+    "okx_funding": {"code": "0", "data": [{"fundingRate": "0.0001"}]},
+    "mempool": {"fastestFee": 1, "halfHourFee": 1, "hourFee": 1},
+}
+for name, data in market.items():
+    with open(os.path.join(d, name + ".json"), "w") as stream:
+        json.dump(data, stream)
 PY
 
 run() { CB_NEWS_FIXTURE_DIR="$FIX" bash "$B" "$@" 2>&1; }
 
-# ---------- 四段齐全 + 顺序 ----------
+# ---------- 五段齐全 + 顺序 ----------
 out=$(run --news 2 --candles 3); rc=$?
 assert_exit "$rc" 0 "正常运行时退出码 0"
 assert_contains "$out" "态势简报" "有标题"
 assert_contains "$out" "=== 风控 ===" "有风控段"
+assert_contains "$out" "=== 市场 ===" "有市场段"
+assert_contains "$out" "30（Fear）" "市场数据来自本地夹具"
 assert_contains "$out" "=== 余额 ===" "有余额段"
 assert_contains "$out" "=== 走势 ===" "有走势段"
 assert_contains "$out" "=== 事件 ===" "有事件段"

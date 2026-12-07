@@ -205,35 +205,86 @@ if printf '%s' "$envout" | grep -qi 'key.*\.\.\.\|Key '; then
 fi
 
 # ---------- 7. 连通性：权限接口 ----------
-perm=$(coinbase api-key permissions 2>&1)
+# 单独读取 stdout JSON。stderr 的 npm 警告不能使正常响应失败，CLI 非零退出也
+# 不能被看起来成功的 JSON 覆盖。只输出诊断标签，避免将原始 CLI 内容写入报告。
+api_probe() {
+  python3 - "$@" <<'PY'
+import json, os, re, subprocess, sys
+
+check = sys.argv[1]
+args = ["api-key", "permissions"] if check == "permissions" else [
+    "balance", "portfolio_id==" + sys.argv[2], "show_zero==true"
+]
+timeout = os.environ.get("CB_DOCTOR_CLI_TIMEOUT", "15")
+try:
+    timeout = int(timeout) if re.fullmatch(r"[0-9]{1,3}", timeout) else 15
+    result = subprocess.run(["coinbase", *args], stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=timeout or 15)
+except subprocess.TimeoutExpired:
+    print("timeout")
+    sys.exit()
+except OSError:
+    print("missing")
+    sys.exit()
+
+try:
+    payload = json.loads(result.stdout)
+except (ValueError, RecursionError):
+    payload = None
+
+if result.returncode == 0 and isinstance(payload, dict):
+    if check == "permissions":
+        names = ("can_view", "can_trade", "can_transfer")
+        if all(isinstance(payload.get(name), bool) for name in names):
+            fields = " ".join(f"{name}={payload[name]}" for name in names)
+            portfolio_type = payload.get("portfolio_type")
+            if isinstance(portfolio_type, str) and re.fullmatch(r"[A-Za-z0-9_-]+", portfolio_type):
+                fields += f" portfolio_type={portfolio_type}"
+            print("ok|" + fields)
+            sys.exit()
+    else:
+        accounts = payload.get("accounts")
+        if isinstance(accounts, list) and all(isinstance(account, dict) for account in accounts):
+            print("ok")
+            sys.exit()
+
+details = (result.stdout + b"\n" + result.stderr).lower()
+if check == "permissions" and re.search(rb"unauthorized|authentication_failed|\b401\b", details):
+    print("auth")
+elif check == "balance" and re.search(rb"does not have access|permission[_ ]?denied", details):
+    print("scope")
+elif result.returncode:
+    print(f"exit|{result.returncode}")
+else:
+    print("shape")
+PY
+}
+
+perm=$(api_probe permissions)
 case "$perm" in
-  *'"can_view"'*)
-    record ok api.permissions "$(printf '%s' "$perm" | python3 -c '
-import sys, json
-try: d = json.load(sys.stdin)
-except Exception: print("返回不是 JSON"); raise SystemExit
-print("can_view=%(can_view)s can_trade=%(can_trade)s can_transfer=%(can_transfer)s portfolio_type=%(portfolio_type)s" % {
-    "can_view": d.get("can_view"), "can_trade": d.get("can_trade"),
-    "can_transfer": d.get("can_transfer"), "portfolio_type": d.get("portfolio_type")})' 2>/dev/null)" ;;
-  *unauthorized*|*401*|*AUTHENTICATION_FAILED*)
+  ok\|*) record ok api.permissions "${perm#ok|}" ;;
+  auth)
     record fail api.permissions "权限接口 401/鉴权失败" \
       "按顺序查：NODE_OPTIONS → 出网是否 IPv6 → key 是否 ECDSA → 门户 IP 白名单" ;;
-  *)
-    record fail api.permissions "权限接口异常：$(printf '%s' "$perm" | head -c 120)" ;;
+  timeout) record fail api.permissions "权限接口超时" ;;
+  missing) record fail api.permissions "权限接口异常：无法运行 coinbase" ;;
+  exit\|*) record fail api.permissions "权限接口异常：CLI 退出 ${perm#exit|}" ;;
+  *)       record fail api.permissions "权限接口返回结构异常" ;;
 esac
 
 # ---------- 8. 组合：能否读到余额 ----------
 pfx=""
 if pfx=$(cb_portfolio_id 2>/dev/null); then
-  bal=$(coinbase balance portfolio_id=="$pfx" show_zero==true 2>&1)
+  bal=$(api_probe balance "$pfx")
   case "$bal" in
-    *'"accounts"'*)
-      record ok portfolio.balance "组合 ${pfx:0:8}… 可读，余额接口 200" ;;
-    *does\ not\ have\ access*|*PermissionDenied*)
+    ok) record ok portfolio.balance "组合 ${pfx:0:8}… 可读，余额接口 200" ;;
+    scope)
       record fail portfolio.balance "组合 ${pfx:0:8}… 无权限" \
         "这组 key 的作用域只覆盖创建时选的那个组合，换组合或换 key" ;;
-    *)
-      record fail portfolio.balance "余额接口异常：$(printf '%s' "$bal" | head -c 120)" ;;
+    timeout) record fail portfolio.balance "余额接口超时" ;;
+    missing) record fail portfolio.balance "余额接口异常：无法运行 coinbase" ;;
+    exit\|*) record fail portfolio.balance "余额接口异常：CLI 退出 ${bal#exit|}" ;;
+    *)       record fail portfolio.balance "余额接口返回结构异常" ;;
   esac
 else
   record warn portfolio.id "还没有可用的组合 UUID" "bash scripts/cb-portfolio.sh --save 自动挑一个存起来"

@@ -44,7 +44,10 @@ DENIED='{"errorType":"permission_denied","errorMessage":"User does not have acce
 case "$1" in
   --version)  echo "coinbase ${STUB_VERSION:-0.0.11}" ;;
   env)        printf '%s\n' "$STUB_ENV_OUT" ;;
-  api-key)    printf '%s\n' "$STUB_PERM" ;;
+  api-key)    if [ -n "${STUB_PERM_DELAY:-}" ]; then exec sleep "$STUB_PERM_DELAY"; fi
+              printf '%s\n' "$STUB_PERM"
+              [ -z "${STUB_PERM_ERR:-}" ] || printf '%s\n' "$STUB_PERM_ERR" >&2
+              exit "${STUB_PERM_RC:-0}" ;;
   skills)
     case "${2:-}" in
       list) printf '%s\n' "${STUB_SKILLS:-Name                  Installed   Description
@@ -91,8 +94,14 @@ coinbase-trading      yes         spot orders}" ;;
       *) echo '{}' ;;
     esac ;;
   balance)
+    if [ -n "${STUB_BALANCE_DELAY:-}" ]; then exec sleep "$STUB_BALANCE_DELAY"; fi
     uuid=${2#portfolio_id==}
-    case " ${STUB_DENY:-} " in *" $uuid "*) printf '%s\n' "$DENIED" ;; *) printf '%s\n' "$TODAY" ;; esac ;;
+    case " ${STUB_DENY:-} " in
+      *" $uuid "*) printf '%s\n' "$DENIED" ;;
+      *) printf '%s\n' "${STUB_BALANCE:-$TODAY}" ;;
+    esac
+    [ -z "${STUB_BALANCE_ERR:-}" ] || printf '%s\n' "$STUB_BALANCE_ERR" >&2
+    exit "${STUB_BALANCE_RC:-0}" ;;
   x402)
     case "${2:-}" in
       resources)

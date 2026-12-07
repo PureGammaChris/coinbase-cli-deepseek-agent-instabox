@@ -82,6 +82,36 @@ for c in env.node cli.coinbase node.ipv4 net.edge key.type api.permissions; do
   assert_contains "$out" "$c" "包含检查 ${c}"
 done
 
+check_result() {
+  python3 -c 'import json, sys
+row = next((item for item in json.load(sys.stdin)["checks"] if item["check"] == sys.argv[1]), {})
+print(row.get(sys.argv[2], "missing"))' "$1" "${2:-status}"
+}
+
+echo "权限和余额必须同时检查 CLI 退出码与合法响应形状"
+out=$(STUB_PERM='{"error":{"can_view":true}}' STUB_BALANCE='{"accounts":null}' bash "$DOC" --json)
+assert_eq "$(check_result api.permissions <<< "$out")" fail "错误对象里的 can_view 不算通过"
+assert_eq "$(check_result portfolio.balance <<< "$out")" fail "accounts 不是数组不算通过"
+out=$(STUB_PERM='{"can_view":"false","can_trade":false,"can_transfer":false}' \
+  STUB_BALANCE='{"accounts":[null]}' bash "$DOC" --json)
+assert_eq "$(check_result api.permissions <<< "$out")" fail "字符串权限值不当作布尔值"
+assert_eq "$(check_result portfolio.balance <<< "$out")" fail "数组内的畸形账户不算通过"
+out=$(STUB_PERM_RC=7 STUB_BALANCE_RC=8 bash "$DOC" --json)
+assert_eq "$(check_result api.permissions <<< "$out")" fail "权限 CLI 非零退出：成功形状不能覆盖失败"
+assert_eq "$(check_result portfolio.balance <<< "$out")" fail "余额 CLI 非零退出：成功形状不能覆盖失败"
+out=$(STUB_PERM='{"can_view":true,"can_trade":false,"can_transfer":false}' \
+  STUB_PERM_ERR='npm warning' STUB_BALANCE='{"accounts":[]}' STUB_BALANCE_ERR='npm warning' bash "$DOC" --json)
+assert_eq "$(check_result api.permissions <<< "$out")" ok "只读权限的合法响应可用"
+assert_contains "$(check_result api.permissions message <<< "$out")" 'can_trade=False can_transfer=False' "保留实际权限；stderr 警告不改变 JSON"
+assert_eq "$(check_result portfolio.balance <<< "$out")" ok "合法空余额也通过；stderr 警告不改变 JSON"
+out=$(STUB_PERM='{}' STUB_PERM_ERR='error: Unauthorized (HTTP 401)' STUB_PERM_RC=1 \
+  STUB_DENY="$COINBASE_PORTFOLIO_ID" bash "$DOC" --json)
+assert_contains "$(check_result api.permissions message <<< "$out")" '401/鉴权失败' "保留已有鉴权错误说明"
+assert_contains "$(check_result portfolio.balance message <<< "$out")" '无权限' "保留已有组合权限错误说明"
+out=$(CB_DOCTOR_CLI_TIMEOUT=1 STUB_PERM_DELAY=5 STUB_BALANCE_DELAY=5 bash "$DOC" --json)
+assert_contains "$(check_result api.permissions message <<< "$out")" '超时' "权限探测超时后仍输出报告"
+assert_contains "$(check_result portfolio.balance message <<< "$out")" '超时' "余额探测超时后仍输出报告"
+
 echo "风控两项：限额没设要说出来，守卫没装要说出来"
 out=$(COINBASE_KEY_FILE="$TESTDIR/ec.json" bash "$DOC" 2>&1)
 assert_contains "$out" "risk.limits" "包含 risk.limits 检查"

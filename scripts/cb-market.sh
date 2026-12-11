@@ -57,6 +57,9 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+sections='fng|cap|stable|funding|fees'
+[[ "$WANT" =~ ^($sections)(,($sections))*$ ]] || die "--only 需要逗号分隔的有效段名（fng,cap,stable,funding,fees）"
+
 want() { case ",$WANT," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/coinbase-agent/market"
@@ -82,8 +85,7 @@ fetch() {
     if [ "$USE_CACHE" = "1" ] && [ -f "$cache" ]; then
         local age
         age=$(( $(date +%s) - $(date -r "$cache" +%s 2>/dev/null || echo 0) ))
-        if [ "$age" -ge 0 ] && [ "$age" -lt "$CB_MARKET_TTL" ]; then
-            cp "$cache" "$out"
+        if [ "$age" -ge 0 ] && [ "$age" -lt "$CB_MARKET_TTL" ] && cp "$cache" "$out" 2>/dev/null; then
             printf '200'
             return 0
         fi
@@ -99,17 +101,17 @@ fetch() {
     [ -n "$code" ] || code=000
 
     if [ "$code" = "200" ] && [ -s "$out" ] && [ "$USE_CACHE" = "1" ]; then
-        mkdir -p "$CACHE_DIR" 2>/dev/null && chmod 700 "$CACHE_DIR" 2>/dev/null
-        cp "$out" "$cache" 2>/dev/null && chmod 600 "$cache" 2>/dev/null
+        : > "$TMPD/$key.downloaded"
     fi
     printf '%s' "$code"
 }
 
 # 渲染：python3 读 $TMPD 下所有响应 + 状态表，输出文本或 JSON
 RENDER=$(cat <<'PY'
-import json, os, sys, datetime
+import datetime, fcntl, json, os, shutil, sys, tempfile, time
+from contextlib import suppress
 
-tmp, sections, json_arg, strict_arg, response_arg = sys.argv[1:]
+tmp, sections, json_arg, strict_arg, response_arg, cache_dir = sys.argv[1:]
 want = sections.split(",")
 as_json = json_arg == "1"
 strict = strict_arg == "1"
@@ -146,6 +148,37 @@ def add(key, label, value, note="", ok=True):
     rows.append({"key": key, "label": label, "value": value, "note": note, "ok": ok})
     if not ok:
         gaps.append(key)
+
+def cache_response(key):
+    if not os.path.isfile(os.path.join(tmp, key + ".downloaded")):
+        return
+    source = os.path.join(tmp, key + ".json")
+    destination = os.path.join(cache_dir, key + ".json")
+    staged = None
+    try:
+        downloaded_ns = os.stat(source).st_mtime_ns
+        os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+        lock_fd = os.open(os.path.join(cache_dir, ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        with os.fdopen(lock_fd) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            # A request with more feeds may finish rendering after a newer download.
+            with suppress(FileNotFoundError):
+                published_ns = os.stat(destination).st_mtime_ns
+                if downloaded_ns <= published_ns <= time.time_ns():
+                    return
+            with tempfile.NamedTemporaryFile(dir=cache_dir, prefix=".response-", delete=False) as stream:
+                staged = stream.name
+                with open(source, "rb") as body:
+                    shutil.copyfileobj(body, stream)
+            os.utime(staged, ns=(downloaded_ns, downloaded_ns))
+            os.replace(staged, destination)
+            staged = None
+    except OSError:
+        pass
+    finally:
+        if staged is not None:
+            with suppress(OSError):
+                os.unlink(staged)
 
 # 1. 情绪
 if "fng" in want:
@@ -212,6 +245,17 @@ if "fees" in want:
     except Exception:
         add("fees", "链上", "（不可用：%s）" % why("mempool"), ok=False)
 
+cache_keys = {
+    "fng": "fng",
+    "cap": "global",
+    "stable": "stablecoins",
+    "funding": "okx_funding",
+    "fees": "mempool",
+}
+for row in rows:
+    if row["ok"]:
+        cache_response(cache_keys[row["key"]])
+
 all_failed = bool(rows) and response_arg == "0"
 if all_failed:
     print("所有数据源都拿不到（网络或接口不可用）", file=sys.stderr)
@@ -255,4 +299,4 @@ want stable  && take stablecoins "https://stablecoins.llama.fi/stablecoins?inclu
 want funding && take okx_funding "https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP"
 want fees    && take mempool "https://mempool.space/api/v1/fees/recommended"
 
-python3 -c "$RENDER" "$TMPD" "$WANT" "$JSON" "$STRICT" "$HAS_RESPONSE"
+python3 -c "$RENDER" "$TMPD" "$WANT" "$JSON" "$STRICT" "$HAS_RESPONSE" "$CACHE_DIR"

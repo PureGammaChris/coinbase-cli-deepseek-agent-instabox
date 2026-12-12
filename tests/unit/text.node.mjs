@@ -37,6 +37,18 @@ const brokenChunk=c5.filter(c=>/&[a-zA-Z#0-9]*$/.test(c));
 t(brokenChunk.length===0,"没有以半个实体结尾的块",JSON.stringify(brokenChunk.slice(0,2)));
 t(c5.join("")===esc(heavy),"转义+切块后拼回等于整体转义");
 
+// 原文里的 & 只是正文。切分完成后才转义，每块都应是可独立发送的文本。
+{
+  const short = splitPairs("A&B🍓");
+  t(short.length === 1 && short[0].html === "A&amp;B🍓",
+    "短回复中的 & 和 emoji 保留在同一条消息");
+
+  const raw = "abc&🍓def";
+  const chunks = splitPairs(raw, 8);
+  t(chunks.map(p => p.html).join("|") === "abc&amp;|🍓def",
+    "转义后的 & 正好占满首块时，下一块从完整 emoji 开始");
+}
+
 // 6 边界：正好等于上限
 const exact="y".repeat(800);
 t(splitHtml(exact,800).length===1,"正好等于上限时只有一块");

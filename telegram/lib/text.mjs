@@ -48,9 +48,11 @@ export function splitPairs(rawText, max = SAFE_BUDGET) {
     let cut = best + 1;
     if (cut <= i) cut = i + 1; // 极端情况：单个字符就超限，硬切一个字，避免死循环
 
-    // 优先在换行之后切（不超过回退 1200 字符，否则这个换行不划算）
-    const nl = s.lastIndexOf("\n", cut - 1);
-    if (nl > i && cut - nl <= 1200) cut = nl + 1;
+    // 剩余正文超出预算时才回退到最近的换行处。
+    if (cut < s.length) {
+      const nl = s.lastIndexOf("\n", cut - 1);
+      if (nl > i && cut - nl <= 1200) cut = nl + 1;
+    }
 
     cut = avoidSurrogate(s, cut);
     if (cut <= i) cut = i + 1;

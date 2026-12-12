@@ -22,6 +22,16 @@ const c3=splitChunks(lines, 500);
 t(c3.every(c=>c.length<=500),"多行文本每块 ≤ 上限");
 t(c3.join("")===lines,"多行文本拼回完全一致");
 
+// 能放入一条消息的多行正文要保持完整，包括刚好用完预算和最后一块。
+{
+  const text = "前\n&🍓";
+  t(splitChunks(text).length === 1 && splitHtml(text, 9)[0] === "前\n&amp;🍓",
+    "短多行回复与恰好占满预算的 HTML 都留在同一条消息");
+  const chunks = splitChunks("abcdef\nA\nB", 7);
+  t(chunks.length === 2 && chunks[0] === "abcdef\n" && chunks[1] === "A\nB",
+    "超限时在换行处拆开，能装下的多行尾段完整保留");
+}
+
 // 4 emoji 不被切半
 const emoji="🍓".repeat(1500);
 const c4=splitChunks(emoji, 500);
@@ -36,6 +46,18 @@ t(c5.every(c=>c.length<=800),"转义后每块 ≤ 上限",c5.map(c=>c.length).jo
 const brokenChunk=c5.filter(c=>/&[a-zA-Z#0-9]*$/.test(c));
 t(brokenChunk.length===0,"没有以半个实体结尾的块",JSON.stringify(brokenChunk.slice(0,2)));
 t(c5.join("")===esc(heavy),"转义+切块后拼回等于整体转义");
+
+// 原文里的 & 只是正文。切分完成后才转义，每块都应是可独立发送的文本。
+{
+  const short = splitPairs("A&B🍓");
+  t(short.length === 1 && short[0].html === "A&amp;B🍓",
+    "短回复中的 & 和 emoji 保留在同一条消息");
+
+  const raw = "abc&🍓def";
+  const chunks = splitPairs(raw, 8);
+  t(chunks.map(p => p.html).join("|") === "abc&amp;|🍓def",
+    "转义后的 & 正好占满首块时，下一块从完整 emoji 开始");
+}
 
 // 6 边界：正好等于上限
 const exact="y".repeat(800);

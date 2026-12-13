@@ -1,0 +1,42 @@
+name: Verify and attach v1.3.1-rc.2 packages
+on:
+  push:
+    branches: ['dist/coinbase-v1.3.1-rc.2']
+permissions:
+  contents: write
+jobs:
+  attach:
+    if: github.repository == 'PureGammaChris/coinbase-cli-deepseek-agent-instabox'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify source revision and package checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "e3069dd30efc372981ec468bc1a5b7a02bbaf517"
+          cd .release
+          echo '6152bba0ee25c53d4d6feefc509f2232ebb5d5fde28d3d9af8b657689943b6c9  SHA256SUMS' | sha256sum -c -
+          sha256sum -c SHA256SUMS
+      - name: Attach verified files to the matching draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: PureGammaChris/coinbase-cli-deepseek-agent-instabox
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd .release
+          release="repos/$GH_REPO/releases/480339803"
+          gh api "$release" | jq -e '
+            .tag_name == "v1.3.1-rc.2" and .prerelease and .draft and
+            .target_commitish == "e3069dd30efc372981ec468bc1a5b7a02bbaf517" and (.assets | length) == 0'
+          gh release upload v1.3.1-rc.2 coinbase-agent-1.3.1-rc.2-source.tar.gz SHA256SUMS
+          gh api "$release" | jq -er '
+            .assets[] | select(.state == "uploaded") |
+            [(.digest | sub("^sha256:"; "")), .name] | join("  ")' | sort > "$RUNNER_TEMP/remote.sha256"
+          sha256sum coinbase-agent-1.3.1-rc.2-source.tar.gz SHA256SUMS | sort > "$RUNNER_TEMP/local.sha256"
+          diff -u "$RUNNER_TEMP/local.sha256" "$RUNNER_TEMP/remote.sha256"

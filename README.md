@@ -4,6 +4,10 @@
 [![version](https://img.shields.io/badge/version-1.1.0-blue.svg)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
+> **Linux 离线安装预览** · [下载 1.3.1-rc.2](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/releases/tag/v1.3.1-rc.2) · [安装与卸载说明](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/blob/v1.3.1-rc.2/README.md)
+>
+> 请下载名称以 `-source.tar.gz` 结尾的归档和 `SHA256SUMS`。校验后在解压目录运行 `./install.sh --offline`。复制失败可在原路径重试。此候选版仅供安装与卸载评审，交易和支付限额修复仍待审核，请勿用于实盘或支付。
+
 把 **Coinbase for Agents CLI**、**DeepSeek V4.1 Flash** 和 **Telegram 中继器** 三件事，在一台 instabox 云主机上配成一套可用、可自愈、开机自动恢复的 agent 环境。
 
 目标很具体：**在手机上用中文跟自己的交易服务器对话**，让它查余额、看行情、下单。

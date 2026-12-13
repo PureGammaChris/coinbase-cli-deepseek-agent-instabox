@@ -37,6 +37,7 @@ assert_exit "$rc" 0 "离线安装成功"
 assert_file_exec "$offline_prefix/bin/cb-config.sh" "离线脚本可执行"
 assert_eq "$(cat "$STUB_LOG")" "" "离线安装未调用 Coinbase CLI"
 assert_contains "$out" "离线脚本安装完成" "离线安装给出本地帮助入口"
+assert_contains "$out" "cb-candles.sh" "安装清单列出复制的脚本"
 assert_contains "$out" "$(printf '%q' "$offline_prefix/bin/cb-config.sh") --help" "帮助示例转义路径中的空格"
 printf 'keep me\n' > "$offline_prefix/bin/cb-config.sh"
 out=$(bash "$I" --offline --prefix "$offline_prefix" 2>&1); rc=$?

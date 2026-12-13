@@ -108,7 +108,7 @@ install_bin=$BIN_DIR
 if [ "$OFFLINE" -eq 1 ]; then
   [ ! -e "$PREFIX" ] && [ ! -L "$PREFIX" ] || die "离线安装需要全新的目录：$PREFIX"
   for required in cb-config.sh lib/config.sh lib/risk.sh; do
-    [ -s "$HERE/scripts/$required" ] || die "安装包缺少 scripts/$required，请校验后重新解压"
+    [ -s "$HERE/scripts/$required" ] || die "安装包缺少 scripts/${required}，请校验后重新解压"
   done
   # 在目标的同一文件系统内暂存，复制失败只清理本次创建的私有目录。
   parent=$(dirname -- "$PREFIX")
@@ -135,8 +135,8 @@ if [ "$OFFLINE" -eq 1 ]; then
   fi
   trap - EXIT
 fi
-# find -exec 而不是 ls|xargs：文件名带空格时不会拆错
-say "  已装：$(find "$BIN_DIR" -maxdepth 1 -name '*.sh' -exec basename {} + 2>/dev/null | sort | tr '\n' ' ')"
+# basename 每次处理一个路径，也适用于包含空格的安装目录。
+say "  已装：$(find "$BIN_DIR" -maxdepth 1 -name '*.sh' -exec basename {} \; | sort | tr '\n' ' ')"
 
 case ":${PATH}:" in
   *":${BIN_DIR}:"*) ;;

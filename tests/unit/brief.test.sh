@@ -8,6 +8,10 @@ export NO_COLOR=1
 export XDG_CACHE_HOME="$TESTDIR/cache"
 export COINBASE_PORTFOLIO_ID="11111111-1111-1111-1111-111111111111"
 
+export CB_MARKET_FIXTURE_DIR="$TESTDIR/market"
+mkdir -p "$CB_MARKET_FIXTURE_DIR"
+printf '{"fastestFee":1}\n' > "$CB_MARKET_FIXTURE_DIR/mempool.json"
+
 FIX="$TESTDIR/feeds"; mkdir -p "$FIX"
 python3 - "$FIX" <<'PY'
 import os, sys, time

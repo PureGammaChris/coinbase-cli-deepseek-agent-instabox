@@ -48,11 +48,16 @@ case "$BIN_DIR" in
   "/bin"|"/usr/bin"|"/usr/local") die "PREFIX 看起来是系统目录（${BIN_DIR}），拒绝执行" ;;
 esac
 
+[ ! -L "$PREFIX" ] && [ ! -L "$BIN_DIR" ] || die "拒绝从符号链接目录撤销脚本：$BIN_DIR"
+
 # ---------- 先算清要做什么 ----------
 PLAN=()
 for f in "$HERE"/scripts/*.sh; do
   [ -f "$f" ] || continue
-  [ -f "$BIN_DIR/$(basename "$f")" ] && PLAN+=("$BIN_DIR/$(basename "$f")")
+  target="$BIN_DIR/$(basename "$f")"
+  if [ -f "$target" ] && [ ! -L "$target" ] && cmp -s "$f" "$target"; then
+    PLAN+=("$target")
+  fi
 done
 # bin/lib is shared: only unchanged, regular bundled library files qualify.
 # Keep changed files and symlinks for manual inspection rather than guessing ownership.

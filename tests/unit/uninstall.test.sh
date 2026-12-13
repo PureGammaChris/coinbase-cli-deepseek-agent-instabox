@@ -77,10 +77,12 @@ done
 # Changed same-name files and symlinks cannot establish project ownership.
 SHARED="$TESTDIR/changed"
 mkdir -p "$SHARED/bin/lib"
+printf 'personal command\n' > "$SHARED/bin/cb-config.sh"
 printf 'another config\n' > "$SHARED/bin/lib/config.sh"
 ln -s "$ROOT/scripts/lib/risk.sh" "$SHARED/bin/lib/risk.sh"
 out=$(bash "$U" --prefix "$SHARED" --yes 2>&1); rc=$?
 assert_exit "$rc" 0 "changed libraries: uninstall succeeds"
+assert_eq "$(cat "$SHARED/bin/cb-config.sh" 2>/dev/null)" "personal command" "changed top-level script preserved"
 assert_eq "$(cat "$SHARED/bin/lib/config.sh" 2>/dev/null)" "another config" "changed same-name library preserved"
 if [ -L "$SHARED/bin/lib/risk.sh" ]; then ok "library symlink preserved"; else bad "library symlink preserved"; fi
 

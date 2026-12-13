@@ -104,20 +104,36 @@ fi
 
 # ---------- 3. 脚本本体 ----------
 step "安装脚本到 ${BIN_DIR}"
+install_bin=$BIN_DIR
 if [ "$OFFLINE" -eq 1 ]; then
-  mkdir -p "$(dirname "$PREFIX")"
-  mkdir -m 700 "$PREFIX" || die "离线安装需要全新的目录：$PREFIX"
+  [ ! -e "$PREFIX" ] && [ ! -L "$PREFIX" ] || die "离线安装需要全新的目录：$PREFIX"
+  for required in cb-config.sh lib/config.sh lib/risk.sh; do
+    [ -s "$HERE/scripts/$required" ] || die "安装包缺少 scripts/$required，请校验后重新解压"
+  done
+  # 在目标的同一文件系统内暂存，复制失败只清理本次创建的私有目录。
+  parent=$(dirname -- "$PREFIX")
+  mkdir -p -- "$parent"
+  stage=$(mktemp -d -- "$parent/.coinbase-install.XXXXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  install_bin="$stage/bin"
 fi
-mkdir -p "$BIN_DIR/lib"
+mkdir -p -- "$install_bin/lib"
 for f in "$HERE"/scripts/*.sh; do
   [ -f "$f" ] || continue
-  install -m 755 "$f" "$BIN_DIR/$(basename "$f")"
+  install -m 755 "$f" "$install_bin/$(basename "$f")"
 done
 if [ -d "$HERE/scripts/lib" ]; then
   for f in "$HERE"/scripts/lib/*.sh; do
     [ -f "$f" ] || continue
-    install -m 644 "$f" "$BIN_DIR/lib/$(basename "$f")"
+    install -m 644 "$f" "$install_bin/lib/$(basename "$f")"
   done
+fi
+if [ "$OFFLINE" -eq 1 ]; then
+  # 若复制期间有人创建目标，mv -n 可能返回成功但保留源目录。
+  if ! mv -nT -- "$stage" "$PREFIX" || [ -d "$stage" ]; then
+    die "无法提交离线安装，请检查目录是否已存在：$PREFIX"
+  fi
+  trap - EXIT
 fi
 # find -exec 而不是 ls|xargs：文件名带空格时不会拆错
 say "  已装：$(find "$BIN_DIR" -maxdepth 1 -name '*.sh' -exec basename {} + 2>/dev/null | sort | tr '\n' ' ')"
@@ -129,7 +145,7 @@ case ":${PATH}:" in
 esac
 
 if [ "$OFFLINE" -eq 1 ]; then
-  say "离线脚本安装完成。查看用法：$BIN_DIR/cb-config.sh --help"
+  printf '离线脚本安装完成。查看用法：%q --help\n' "$BIN_DIR/cb-config.sh"
   exit 0
 fi
 

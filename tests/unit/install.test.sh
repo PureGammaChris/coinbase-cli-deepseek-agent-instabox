@@ -37,12 +37,57 @@ assert_exit "$rc" 0 "离线安装成功"
 assert_file_exec "$offline_prefix/bin/cb-config.sh" "离线脚本可执行"
 assert_eq "$(cat "$STUB_LOG")" "" "离线安装未调用 Coinbase CLI"
 assert_contains "$out" "离线脚本安装完成" "离线安装给出本地帮助入口"
+assert_contains "$out" "$(printf '%q' "$offline_prefix/bin/cb-config.sh") --help" "帮助示例转义路径中的空格"
 printf 'keep me\n' > "$offline_prefix/bin/cb-config.sh"
 out=$(bash "$I" --offline --prefix "$offline_prefix" 2>&1); rc=$?
 assert_exit "$rc" 1 "离线安装拒绝覆盖已有目录"
 assert_eq "$(cat "$offline_prefix/bin/cb-config.sh")" "keep me" "重装保留同名文件"
 out=$(bash "$I" --offline --systemd --prefix "$TESTDIR/rc-systemd" 2>&1); rc=$?
 assert_exit "$rc" 2 "离线模式拒绝启用服务"
+
+# 先装完脚本再模拟共享库复制失败，失败后同一路径应可直接重试。
+retry_parent="$TESTDIR/retry parent"
+retry_prefix="$retry_parent/new release"
+mkdir -p "$TESTDIR/fail-copy" "$retry_parent"
+printf 'keep me\n' > "$retry_parent/notes"
+cat > "$TESTDIR/fail-copy/install" <<'STUB'
+#!/usr/bin/env bash
+case "$3" in */lib/config.sh) exit 3 ;; esac
+exec "$REAL_INSTALL" "$@"
+STUB
+chmod +x "$TESTDIR/fail-copy/install"
+real_install=$(command -v install)
+out=$(REAL_INSTALL="$real_install" PATH="$TESTDIR/fail-copy:$PATH" bash "$I" --offline --prefix "$retry_prefix" 2>&1); rc=$?
+assert_exit "$rc" 3 "离线安装返回复制失败状态"
+assert_eq "$(find "$retry_parent" -mindepth 1 ! -name notes -print)" "" "复制失败后没有残留安装目录或临时目录"
+assert_eq "$(cat "$retry_parent/notes")" "keep me" "保留同级文件"
+out=$(bash "$I" --offline --prefix "$retry_prefix" 2>&1); rc=$?
+assert_exit "$rc" 0 "离线安装失败后可以原路径重试"
+assert_file_exec "$retry_prefix/bin/cb-config.sh" "重试后脚本可执行"
+assert_file "$retry_prefix/bin/lib/config.sh" "重试后共享库存在"
+
+mkdir -p "$TESTDIR/incomplete"
+cp "$I" "$ROOT/VERSION" "$TESTDIR/incomplete/"
+out=$(bash "$TESTDIR/incomplete/install.sh" --offline --prefix "$TESTDIR/incomplete-target" 2>&1); rc=$?
+assert_exit "$rc" 1 "脚本缺失时拒绝离线安装"
+assert_not_contains "$out" "离线脚本安装完成" "不报告空安装成功"
+
+# 模拟复制期间另一安装程序抢先创建目标目录。
+mkdir "$TESTDIR/late-target"
+cat > "$TESTDIR/late-target/mv" <<'STUB'
+#!/usr/bin/env bash
+target=${!#}
+mkdir "$target" || exit 9
+printf 'original\n' > "$target/notes"
+exec "$REAL_MV" "$@"
+STUB
+chmod +x "$TESTDIR/late-target/mv"
+real_mv=$(command -v mv)
+late_prefix="$TESTDIR/parallel install"
+out=$(REAL_MV="$real_mv" PATH="$TESTDIR/late-target:$PATH" bash "$I" --offline --prefix "$late_prefix" 2>&1); rc=$?
+assert_exit "$rc" 1 "若复制期间创建了目标目录则拒绝安装"
+assert_eq "$(cat "$late_prefix/notes")" "original" "保留并行创建的文件"
+assert_eq "$(find "$late_prefix" -mindepth 1 ! -name notes -print)" "" "不会将临时目录移入新目标"
 
 # ---------- 正常安装 ----------
 out=$(bash "$I" --prefix "$PREFIX" --skip-cli --yes 2>&1); rc=$?

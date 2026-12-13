@@ -97,4 +97,3 @@ assert_file "$TESTDIR/external/config.sh" "symlink directory: target file preser
 if [ -L "$LINKED/bin/lib" ]; then ok "symlink directory preserved"; else bad "symlink directory preserved"; fi
 
 finish
-

@@ -30,6 +30,16 @@ out=$(COINBASE_KEY_FILE="$TESTDIR/ec.json" NODE_OPTIONS=--dns-result-order=ipv4f
 assert_contains "$out" "ECDSA" "识别为 ECDSA"
 assert_not_contains "$out" "必须换 ECDSA" "不该报 Ed25519 错误"
 
+echo "通过数只统计通过的检查"
+mkdir -p "$TESTDIR/node22" "$TESTDIR/empty-home"
+printf '#!/bin/sh\necho v22.0.0\n' > "$TESTDIR/node22/node"
+chmod +x "$TESTDIR/node22/node"
+out=$(HOME="$TESTDIR/empty-home" PATH="$TESTDIR/node22:$PATH" COINBASE_KEY_FILE="$TESTDIR/ec.json" \
+  NODE_OPTIONS=--dns-result-order=ipv4first bash "$DOC")
+passed=$(printf '%s\n' "$out" | grep -c '^✓ ')
+warned=$(printf '%s\n' "$out" | grep -c '^! ')
+assert_contains "$out" "${passed} 项通过，${warned} 项警告" "警告和跳过都不计入通过数"
+
 echo "Ed25519 key：必须明确判失败"
 mkkey "$TESTDIR/ed.json" ed25519
 out=$(COINBASE_KEY_FILE="$TESTDIR/ed.json" NODE_OPTIONS='' bash "$DOC" 2>&1); rc=$?
@@ -42,6 +52,25 @@ COINBASE_KEY_FILE="$TESTDIR/ec.json" bash "$DOC" --json 2>/dev/null > "$TESTDIR/
 assert_eq "$(python3 -c 'import json;d=json.load(open("'$TESTDIR/out.json'"));print("ok" if {"ok","failed","warned","checks"}<=set(d) else "missing")')" "ok" "顶层字段齐全"
 assert_eq "$(python3 -c 'import json;d=json.load(open("'$TESTDIR/out.json'"));print(all({"check","status","message"}<=set(c) for c in d["checks"]))')" "True" "每条检查字段齐全"
 
+echo "--json 保留跨行建议和路径中的制表符"
+missing_key="$TESTDIR/"$'missing\tkey\nfile'
+COINBASE_KEY_FILE="$missing_key" NODE_OPTIONS='' bash "$DOC" --json > "$TESTDIR/multiline.json"
+assert_exit "$?" 2 "缺少 key 时 JSON 模式仍返回失败"
+if python3 - "$TESTDIR/multiline.json" "$missing_key" <<'PYTHON'
+import json, sys
+with open(sys.argv[1]) as stream:
+    checks = json.load(stream)["checks"]
+by_id = {row["check"]: row for row in checks}
+assert all(row["status"] in {"ok", "warn", "fail", "skip"} for row in checks)
+assert by_id["key.file"]["message"] == "找不到 key 文件：" + sys.argv[2]
+assert "\n" in by_id["node.ipv4"]["hint"] and "修法：" in by_id["node.ipv4"]["hint"]
+PYTHON
+then
+  ok "每个检查只占一条记录，字段内的换行和制表符原样保留"
+else
+  bad "JSON 字段内容或记录边界错误"
+fi
+
 echo "--quiet 不打印通过的项"
 out=$(COINBASE_KEY_FILE="$TESTDIR/ed.json" bash "$DOC" --quiet 2>&1)
 assert_not_contains "$out" "✓ env.node" "quiet 隐藏通过项"
@@ -52,6 +81,50 @@ out=$(COINBASE_KEY_FILE="$TESTDIR/ec.json" bash "$DOC" 2>&1)
 for c in env.node cli.coinbase node.ipv4 net.edge key.type api.permissions; do
   assert_contains "$out" "$c" "包含检查 ${c}"
 done
+
+check_result() {
+  python3 -c 'import json, sys
+row = next((item for item in json.load(sys.stdin)["checks"] if item["check"] == sys.argv[1]), {})
+print(row.get(sys.argv[2], "missing"))' "$1" "${2:-status}"
+}
+
+echo "CLI 环境：只识别实际选中的环境，失败输出不当作成功"
+out=$(STUB_ENV_OUT=$'  live  Key: abc…xyz\n* sandbox  (no key)' bash "$DOC" --json)
+assert_eq "$(check_result cli.env <<< "$out")" fail "存在 live 但选中 sandbox 时不能通过"
+assert_eq "$(check_result cli.keyid <<< "$out")" missing "未选中环境的 key 不算已装载"
+out=$(STUB_ENV_OUT='* live  Key: abc…xyz' STUB_ENV_RC=7 STUB_VERSION_RC=8 bash "$DOC" --json)
+assert_eq "$(check_result cli.coinbase <<< "$out")" fail "能找到二进制但无法成功运行不算通过"
+assert_eq "$(check_result cli.env <<< "$out")" fail "环境 CLI 非零退出不算通过"
+out=$(STUB_ENV_OUT='* live-alt  (no key)' STUB_ENV_ERR='Try running coinbase env live' bash "$DOC" --json)
+assert_eq "$(check_result cli.env <<< "$out")" fail "live-alt 和 stderr 安装建议都不是 live"
+out=$(STUB_ENV_OUT=$'  sandbox — — (no key)\n* live https://example.invalid — organizations/o/apiKeys/key' bash "$DOC" --json)
+assert_eq "$(check_result cli.env <<< "$out")" ok "接受官方 CLI 当前的表格行"
+assert_eq "$(check_result cli.keyid <<< "$out")" ok "只识别所选环境的 key"
+assert_not_contains "$out" 'organizations/o/apiKeys/key' "报告不打印 key ID 本文"
+
+echo "权限和余额必须同时检查 CLI 退出码与合法响应形状"
+out=$(STUB_PERM='{"error":{"can_view":true}}' STUB_BALANCE='{"accounts":null}' bash "$DOC" --json)
+assert_eq "$(check_result api.permissions <<< "$out")" fail "错误对象里的 can_view 不算通过"
+assert_eq "$(check_result portfolio.balance <<< "$out")" fail "accounts 不是数组不算通过"
+out=$(STUB_PERM='{"can_view":"false","can_trade":false,"can_transfer":false}' \
+  STUB_BALANCE='{"accounts":[null]}' bash "$DOC" --json)
+assert_eq "$(check_result api.permissions <<< "$out")" fail "字符串权限值不当作布尔值"
+assert_eq "$(check_result portfolio.balance <<< "$out")" fail "数组内的畸形账户不算通过"
+out=$(STUB_PERM_RC=7 STUB_BALANCE_RC=8 bash "$DOC" --json)
+assert_eq "$(check_result api.permissions <<< "$out")" fail "权限 CLI 非零退出：成功形状不能覆盖失败"
+assert_eq "$(check_result portfolio.balance <<< "$out")" fail "余额 CLI 非零退出：成功形状不能覆盖失败"
+out=$(STUB_PERM='{"can_view":true,"can_trade":false,"can_transfer":false}' \
+  STUB_PERM_ERR='npm warning' STUB_BALANCE='{"accounts":[]}' STUB_BALANCE_ERR='npm warning' bash "$DOC" --json)
+assert_eq "$(check_result api.permissions <<< "$out")" ok "只读权限的合法响应可用"
+assert_contains "$(check_result api.permissions message <<< "$out")" 'can_trade=False can_transfer=False' "保留实际权限；stderr 警告不改变 JSON"
+assert_eq "$(check_result portfolio.balance <<< "$out")" ok "合法空余额也通过；stderr 警告不改变 JSON"
+out=$(STUB_PERM='{}' STUB_PERM_ERR='error: Unauthorized (HTTP 401)' STUB_PERM_RC=1 \
+  STUB_DENY="$COINBASE_PORTFOLIO_ID" bash "$DOC" --json)
+assert_contains "$(check_result api.permissions message <<< "$out")" '401/鉴权失败' "保留已有鉴权错误说明"
+assert_contains "$(check_result portfolio.balance message <<< "$out")" '无权限' "保留已有组合权限错误说明"
+out=$(CB_DOCTOR_CLI_TIMEOUT=1 STUB_PERM_DELAY=5 STUB_BALANCE_DELAY=5 bash "$DOC" --json)
+assert_contains "$(check_result api.permissions message <<< "$out")" '超时' "权限探测超时后仍输出报告"
+assert_contains "$(check_result portfolio.balance message <<< "$out")" '超时' "余额探测超时后仍输出报告"
 
 echo "风控两项：限额没设要说出来，守卫没装要说出来"
 out=$(COINBASE_KEY_FILE="$TESTDIR/ec.json" bash "$DOC" 2>&1)
@@ -87,5 +160,35 @@ STUB_SKILLS="No bundled skills found." HOME="$TESTDIR/home" CB_DOCTOR_SKIP_NET=1
   bash "$ROOT/scripts/cb-doctor.sh" > "$TESTDIR/sk.txt" 2>&1
 assert_contains "$(cat "$TESTDIR/sk.txt")" "skills.bundled" "谎报时仍然报这一项"
 assert_contains "$(cat "$TESTDIR/sk.txt")" "import.meta.url" "解释根因"
+
+echo "systemd：仅检查已安装服务，失败和停止均需告警"
+cat > "$STUB_DIR/systemctl" <<'STUB'
+#!/usr/bin/env bash
+unit=${!#}
+case "$unit" in
+  tg-agent) state=${TG_STATE:-failed} ;;
+  coinbase-stack) state=${STACK_STATE:-inactive} ;;
+  *) exit 1 ;;
+esac
+case "$1" in
+  show)
+    if [ "$state" = missing ]; then
+      printf 'LoadState=not-found\nActiveState=inactive\n'
+    else
+      printf 'LoadState=loaded\nActiveState=%s\n' "$state"
+    fi ;;
+  is-active)
+    printf '%s\n' "$state"
+    [ "$state" = active ] || exit 3 ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$STUB_DIR/systemctl"
+out=$(bash "$DOC" --quiet)
+assert_contains "$out" "tg-agent failed" "已安装的中继服务失败时发出告警"
+assert_contains "$out" "coinbase-stack inactive" "已安装的自检服务停止时发出告警"
+out=$(TG_STATE=active STACK_STATE=missing bash "$DOC")
+assert_contains "$out" "tg-agent active" "运行中的中继服务通过"
+assert_not_contains "$out" "relay.stack" "未安装的可选服务不告警"
 
 finish

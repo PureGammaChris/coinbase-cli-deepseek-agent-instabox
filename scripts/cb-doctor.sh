@@ -27,20 +27,24 @@ for a in "$@"; do
   esac
 done
 
-ROWS=()          # "状态<TAB>编号<TAB>说明<TAB>建议"
-FAILED=0; WARNED=0
+FIELDS=()         # JSON 输出每项四个字段，字段内允许换行与制表符
+PASSED=0; FAILED=0; WARNED=0; SKIPPED=0
 
 # record <ok|warn|fail|skip> <编号> <说明> [建议]
 # skip 用于"这次显式不检查"（比如离线环境跳过出网探测）。
 # 它既不算通过也不算失败 —— 假装通过会骗人，算失败又会误报。
 record() {
   local st=$1 id=$2 msg=$3 hint=${4:-}
-  ROWS+=("${st}"$'\t'"${id}"$'\t'"${msg}"$'\t'"${hint}")
   case "$st" in
+    ok)   PASSED=$((PASSED+1)) ;;
+    skip) SKIPPED=$((SKIPPED+1)) ;;
     fail) FAILED=$((FAILED+1)) ;;
     warn) WARNED=$((WARNED+1)) ;;
   esac
-  [ "$JSON" -eq 1 ] && return 0
+  if [ "$JSON" -eq 1 ]; then
+    FIELDS+=("$st" "$id" "$msg" "$hint")
+    return 0
+  fi
   if [ "$QUIET" -eq 1 ]; then
     case "$st" in ok|skip) return 0 ;; esac
   fi
@@ -80,7 +84,11 @@ fi
 
 # ---------- 2. CLI ----------
 if command -v coinbase >/dev/null; then
-  record ok cli.coinbase "$(coinbase --version 2>/dev/null | tr -d '\n' | sed 's/^coinbase \+//')"
+  if version=$(coinbase --version 2>/dev/null) && [ -n "$version" ]; then
+    record ok cli.coinbase "$(printf '%s' "$version" | tr -d '\n' | sed 's/^coinbase[[:space:]][[:space:]]*//')"
+  else
+    record fail cli.coinbase "coinbase --version 未成功返回版本"
+  fi
 else
   record fail cli.coinbase "没装 coinbase" "sudo npm i -g @coinbase/coinbase-cli"
 fi
@@ -190,46 +198,102 @@ PY
 fi
 
 # ---------- 6. CLI 环境是否指向 live ----------
-envout=$(coinbase env 2>&1)
-if printf '%s' "$envout" | grep -q '^\* live\|live'; then
+if ! envout=$(coinbase env 2>/dev/null); then
+  record fail cli.env "无法读取 coinbase 当前环境"
+elif active_env=$(printf '%s\n' "$envout" | awk '$1 == "*" { ++count; line = $0 }
+  END { if (count != 1) exit 1; print line }') &&
+  printf '%s\n' "$active_env" | grep -Eq '^[[:space:]]*\*[[:space:]]+live([[:space:]]|$)'; then
   record ok cli.env "环境：live"
+  # CLI 表格将标识放在末列；也接受旧版的 Key: 提示，但不输出标识本身。
+  if [[ "$active_env" != *'(no key)'* ]] && printf '%s\n' "$active_env" |
+    grep -Eqi 'Key:[[:space:]]+[^[:space:]]|[[:space:]]organizations/[^[:space:]]+/apiKeys/[^[:space:]]+|[[:space:]][^[:space:]]+\.\.\.[[:space:]]*$'; then
+    record ok cli.keyid "已装载 key"
+  fi
 else
   record fail cli.env "没有配置成 live" "coinbase env live --key-file ${KEY} --allow-plaintext-secrets"
 fi
-if printf '%s' "$envout" | grep -qi 'key.*\.\.\.\|Key '; then
-  record ok cli.keyid "已装载 key"
-fi
 
 # ---------- 7. 连通性：权限接口 ----------
-perm=$(coinbase api-key permissions 2>&1)
+# 单独读取 stdout JSON。stderr 的 npm 警告不能使正常响应失败，CLI 非零退出也
+# 不能被看起来成功的 JSON 覆盖。只输出诊断标签，避免将原始 CLI 内容写入报告。
+api_probe() {
+  python3 - "$@" <<'PY'
+import json, os, re, subprocess, sys
+
+check = sys.argv[1]
+args = ["api-key", "permissions"] if check == "permissions" else [
+    "balance", "portfolio_id==" + sys.argv[2], "show_zero==true"
+]
+timeout = os.environ.get("CB_DOCTOR_CLI_TIMEOUT", "15")
+try:
+    timeout = int(timeout) if re.fullmatch(r"[0-9]{1,3}", timeout) else 15
+    result = subprocess.run(["coinbase", *args], stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=timeout or 15)
+except subprocess.TimeoutExpired:
+    print("timeout")
+    sys.exit()
+except OSError:
+    print("missing")
+    sys.exit()
+
+try:
+    payload = json.loads(result.stdout)
+except (ValueError, RecursionError):
+    payload = None
+
+if result.returncode == 0 and isinstance(payload, dict):
+    if check == "permissions":
+        names = ("can_view", "can_trade", "can_transfer")
+        if all(isinstance(payload.get(name), bool) for name in names):
+            fields = " ".join(f"{name}={payload[name]}" for name in names)
+            portfolio_type = payload.get("portfolio_type")
+            if isinstance(portfolio_type, str) and re.fullmatch(r"[A-Za-z0-9_-]+", portfolio_type):
+                fields += f" portfolio_type={portfolio_type}"
+            print("ok|" + fields)
+            sys.exit()
+    else:
+        accounts = payload.get("accounts")
+        if isinstance(accounts, list) and all(isinstance(account, dict) for account in accounts):
+            print("ok")
+            sys.exit()
+
+details = (result.stdout + b"\n" + result.stderr).lower()
+if check == "permissions" and re.search(rb"unauthorized|authentication_failed|\b401\b", details):
+    print("auth")
+elif check == "balance" and re.search(rb"does not have access|permission[_ ]?denied", details):
+    print("scope")
+elif result.returncode:
+    print(f"exit|{result.returncode}")
+else:
+    print("shape")
+PY
+}
+
+perm=$(api_probe permissions)
 case "$perm" in
-  *'"can_view"'*)
-    record ok api.permissions "$(printf '%s' "$perm" | python3 -c '
-import sys, json
-try: d = json.load(sys.stdin)
-except Exception: print("返回不是 JSON"); raise SystemExit
-print("can_view=%(can_view)s can_trade=%(can_trade)s can_transfer=%(can_transfer)s portfolio_type=%(portfolio_type)s" % {
-    "can_view": d.get("can_view"), "can_trade": d.get("can_trade"),
-    "can_transfer": d.get("can_transfer"), "portfolio_type": d.get("portfolio_type")})' 2>/dev/null)" ;;
-  *unauthorized*|*401*|*AUTHENTICATION_FAILED*)
+  ok\|*) record ok api.permissions "${perm#ok|}" ;;
+  auth)
     record fail api.permissions "权限接口 401/鉴权失败" \
       "按顺序查：NODE_OPTIONS → 出网是否 IPv6 → key 是否 ECDSA → 门户 IP 白名单" ;;
-  *)
-    record fail api.permissions "权限接口异常：$(printf '%s' "$perm" | head -c 120)" ;;
+  timeout) record fail api.permissions "权限接口超时" ;;
+  missing) record fail api.permissions "权限接口异常：无法运行 coinbase" ;;
+  exit\|*) record fail api.permissions "权限接口异常：CLI 退出 ${perm#exit|}" ;;
+  *)       record fail api.permissions "权限接口返回结构异常" ;;
 esac
 
 # ---------- 8. 组合：能否读到余额 ----------
 pfx=""
 if pfx=$(cb_portfolio_id 2>/dev/null); then
-  bal=$(coinbase balance portfolio_id=="$pfx" show_zero==true 2>&1)
+  bal=$(api_probe balance "$pfx")
   case "$bal" in
-    *'"accounts"'*)
-      record ok portfolio.balance "组合 ${pfx:0:8}… 可读，余额接口 200" ;;
-    *does\ not\ have\ access*|*PermissionDenied*)
+    ok) record ok portfolio.balance "组合 ${pfx:0:8}… 可读，余额接口 200" ;;
+    scope)
       record fail portfolio.balance "组合 ${pfx:0:8}… 无权限" \
         "这组 key 的作用域只覆盖创建时选的那个组合，换组合或换 key" ;;
-    *)
-      record fail portfolio.balance "余额接口异常：$(printf '%s' "$bal" | head -c 120)" ;;
+    timeout) record fail portfolio.balance "余额接口超时" ;;
+    missing) record fail portfolio.balance "余额接口异常：无法运行 coinbase" ;;
+    exit\|*) record fail portfolio.balance "余额接口异常：CLI 退出 ${bal#exit|}" ;;
+    *)       record fail portfolio.balance "余额接口返回结构异常" ;;
   esac
 else
   record warn portfolio.id "还没有可用的组合 UUID" "bash scripts/cb-portfolio.sh --save 自动挑一个存起来"
@@ -326,32 +390,33 @@ print(e.get("ANTHROPIC_BASE_URL", ""))' 2>/dev/null)
 fi
 
 # ---------- 10. 可选：Telegram 中继器 ----------
+check_service() {
+  local unit=$1 check=$2 active_msg=$3 hint=${4:-} properties load_state state
+  properties=$(systemctl show --property=LoadState,ActiveState "$unit" 2>/dev/null) || return 0
+  load_state=$(sed -n 's/^LoadState=//p' <<< "$properties")
+  case "$load_state" in ''|not-found) return 0 ;; esac
+  state=$(sed -n 's/^ActiveState=//p' <<< "$properties")
+  if [ "$state" = active ]; then
+    record ok "$check" "$active_msg"
+  else
+    record warn "$check" "$unit ${state:-unknown}" "$hint"
+  fi
+}
+
 if command -v systemctl >/dev/null; then
-  if st=$(systemctl is-active tg-agent 2>/dev/null); then
-    if [ "$st" = "active" ]; then
-      record ok relay.tg "tg-agent active"
-    else
-      record warn relay.tg "tg-agent ${st}"
-    fi
-  fi
-  if st=$(systemctl is-active coinbase-stack 2>/dev/null); then
-    if [ "$st" = "active" ]; then
-      record ok relay.stack "coinbase-stack active（开机自检已通过）"
-    else
-      record warn relay.stack "coinbase-stack ${st}" "journalctl -u coinbase-stack -n 50"
-    fi
-  fi
+  check_service tg-agent relay.tg "tg-agent active"
+  check_service coinbase-stack relay.stack "coinbase-stack active（开机自检已通过）" \
+    "journalctl -u coinbase-stack -n 50"
 fi
 
 # ---------- 输出 ----------
 if [ "$JSON" -eq 1 ]; then
-  printf '%s\n' "${ROWS[@]}" | python3 -c '
+  printf '%s\0' "${FIELDS[@]}" | python3 -c '
 import sys, json
+fields = sys.stdin.buffer.read().decode("utf-8", errors="replace").split("\0")[:-1]
 rows = []
-for line in sys.stdin:
-    line = line.rstrip("\n")
-    if not line: continue
-    st, cid, msg, hint = (line.split("\t") + ["", "", ""])[:4]
+for i in range(0, len(fields), 4):
+    st, cid, msg, hint = fields[i:i+4]
     rows.append({"check": cid, "status": st, "message": msg, "hint": hint})
 print(json.dumps({"ok": not any(r["status"] == "fail" for r in rows),
                   "failed": sum(r["status"] == "fail" for r in rows),
@@ -360,13 +425,12 @@ print(json.dumps({"ok": not any(r["status"] == "fail" for r in rows),
                   "checks": rows}, ensure_ascii=False, indent=2))'
 else
   cb_hr
-  skipped=$(printf '%s\n' "${ROWS[@]}" | grep -c $'^skip\t' || true)
-  if [ "$FAILED" -eq 0 ] && [ "$WARNED" -eq 0 ] && [ "${skipped:-0}" -eq 0 ]; then
-    printf '%s全部 %d 项检查通过。%s\n' "$CB_C_GRN" "${#ROWS[@]}" "$CB_C_OFF"
+  if [ "$FAILED" -eq 0 ] && [ "$WARNED" -eq 0 ] && [ "$SKIPPED" -eq 0 ]; then
+    printf '%s全部 %d 项检查通过。%s\n' "$CB_C_GRN" "$PASSED" "$CB_C_OFF"
   elif [ "$FAILED" -eq 0 ] && [ "$WARNED" -eq 0 ]; then
-    printf '%s%d 项通过，%d 项跳过。%s\n' "$CB_C_GRN" "${#ROWS[@]}" "${skipped:-0}" "$CB_C_OFF"
+    printf '%s%d 项通过，%d 项跳过。%s\n' "$CB_C_GRN" "$PASSED" "$SKIPPED" "$CB_C_OFF"
   elif [ "$FAILED" -eq 0 ]; then
-    printf '%s%d 项通过，%d 项警告，没有失败项。%s\n' "$CB_C_YEL" "${#ROWS[@]}" "$WARNED" "$CB_C_OFF"
+    printf '%s%d 项通过，%d 项警告，没有失败项。%s\n' "$CB_C_YEL" "$PASSED" "$WARNED" "$CB_C_OFF"
   else
     printf '%s%d 项失败，%d 项警告。按上面的 → 提示逐条处理。%s\n' \
       "$CB_C_RED" "$FAILED" "$WARNED" "$CB_C_OFF"

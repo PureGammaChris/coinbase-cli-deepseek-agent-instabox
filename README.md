@@ -100,7 +100,7 @@ prefix="$HOME/.local/opt/coinbase-agent-1.3.1-rc.3"
 
 保留解压目录。从该目录运行 `./uninstall.sh --prefix "$prefix" --yes` 会移除内容与包内一致的已安装脚本和库。用户添加的其他文件、修改过的脚本和账户配置会保留。要重装到原路径，请先用 `rmdir "$prefix/bin" "$prefix"` 移除已空的目录。
 
-如需复查只读工具，可在解压目录运行 `bash tests/run.sh`。测试使用模拟 CLI 和本地行情、新闻数据。RC3 会把查询失败的余额标为不可用，保留合法空结果，并支持搜索大型产品目录。诊断报告会单独统计跳过项和警告。安装时的 `--offline` 仅影响安装步骤，直接运行查询或诊断命令仍可能联网。
+如需复查只读工具，请先确认已安装 Git，再在解压目录运行 `bash tests/run.sh`。测试使用模拟 CLI 和本地行情、新闻数据。RC3 会把查询失败的余额标为不可用，保留合法空结果，并支持搜索大型产品目录。诊断报告会将警告和跳过项排除在通过数之外。安装时的 `--offline` 仅影响安装步骤，直接运行查询或诊断命令仍可能联网。
 
 此版本的验收范围是离线安装、查看本地帮助、模拟测试与卸载。MCP 和 x402 累计限额仍有待审修复。实盘交易、支付、守卫恢复和 systemd 部署均在本次验收范围之外。关联审查见 [MCP 限额 #3](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/pull/3)、[x402 限额 #31](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/pull/31)、[守卫恢复 #25](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/pull/25) 和 [systemd 安装 #26](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/pull/26)。
 
@@ -270,16 +270,21 @@ Wants=network-online.target instabox-data-init.service
 > tar xf /tmp/sc.tar.xz -C /tmp && sudo install -m755 /tmp/shellcheck-v0.11.0/shellcheck /usr/local/bin/shellcheck
 > ```
 
-## 测试与 CI
+单元测试用 Git 创建临时仓库。在解压目录或 Git 工作区均可运行以下命令。
 
 ```bash
 make test      # 运行离线单元测试
-make check     # 语法 + shellcheck + 测试
+make check     # 语法检查和单元测试
 ```
 
-CI 跑在 GitHub 托管 runner 上（别用会关机的自托管机器，那等于没有 CI），
-两个 job：静态检查（shellcheck + `bash -n`）+ 密钥扫描
-（`git grep` 找 `sk-*`、bot token、PEM 标记）。
+GitHub Actions 使用 Node.js 22，在一个任务中依次运行 ShellCheck、语法检查和单元测试。
+另一个任务检查工作区与完整提交历史。在本地 Git 工作区中可以这样复查。
+
+```bash
+shellcheck scripts/*.sh scripts/lib/*.sh install.sh uninstall.sh guard/coinbase tests/*.sh tests/unit/*.sh
+make check
+bash scripts/secret-scan.sh
+```
 
 密钥扫描对测试夹具也生效 —— 夹具里的 PEM 标记是拼接出来的，
 所以仓库里不会出现完整标记串，而扫描能力没有削弱。

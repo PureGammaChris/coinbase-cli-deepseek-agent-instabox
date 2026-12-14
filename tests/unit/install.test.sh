@@ -29,6 +29,21 @@ out=$(bash "$I" --prefix "$PREFIX" --skip-cli --yes --key-file "$TESTDIR/nope.js
 assert_exit "$rc" 1 "key 文件不存在：退出码 1"
 assert_contains "$out" "找不到 key 文件" "key 文件不存在：说清原因"
 
+# ---------- 离线候选安装 ----------
+offline_prefix="$TESTDIR/rc prefix"
+: > "$STUB_LOG"
+out=$(bash "$I" --offline --prefix "$offline_prefix" 2>&1); rc=$?
+assert_exit "$rc" 0 "离线安装成功"
+assert_file_exec "$offline_prefix/bin/cb-config.sh" "离线脚本可执行"
+assert_eq "$(cat "$STUB_LOG")" "" "离线安装未调用 Coinbase CLI"
+assert_contains "$out" "离线脚本安装完成" "离线安装给出本地帮助入口"
+printf 'keep me\n' > "$offline_prefix/bin/cb-config.sh"
+out=$(bash "$I" --offline --prefix "$offline_prefix" 2>&1); rc=$?
+assert_exit "$rc" 1 "离线安装拒绝覆盖已有目录"
+assert_eq "$(cat "$offline_prefix/bin/cb-config.sh")" "keep me" "重装保留同名文件"
+out=$(bash "$I" --offline --systemd --prefix "$TESTDIR/rc-systemd" 2>&1); rc=$?
+assert_exit "$rc" 2 "离线模式拒绝启用服务"
+
 # ---------- 正常安装 ----------
 out=$(bash "$I" --prefix "$PREFIX" --skip-cli --yes 2>&1); rc=$?
 assert_exit "$rc" 0 "安装：退出码 0"

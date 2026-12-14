@@ -5,7 +5,8 @@
 # 不装什么：不写 CDP 私钥、不碰用户的 agent 配置、不动已有的 systemd 单元。
 #
 # 用法:
-#   ./install.sh                       # 装到 ~/.local/bin，交互确认
+#   ./install.sh                       # 联网安装到 ~/.local/bin
+#   ./install.sh --offline             # 只复制脚本到新的版本目录，跳过账户诊断
 #   ./install.sh --yes                 # 不问，直接装
 #   ./install.sh --prefix /usr/local   # 换安装位置
 #   ./install.sh --systemd             # 同时装 coinbase-stack.service（需要 sudo）
@@ -19,7 +20,8 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-PREFIX="${HOME}/.local"
+PREFIX=""
+OFFLINE=0
 BIN_DIR=""
 WITH_SYSTEMD=0
 ASSUME_YES=0
@@ -33,14 +35,24 @@ while [ $# -gt 0 ]; do
     --prefix)    PREFIX=${2:?}; shift 2 ;;
     --systemd)   WITH_SYSTEMD=1; shift ;;
     --yes|-y)    ASSUME_YES=1; shift ;;
+    --offline)   OFFLINE=1; SKIP_CLI=1; shift ;;
     --skip-cli)  SKIP_CLI=1; shift ;;
     --guard)     WITH_GUARD=1; shift ;;
     --key-file)  KEY_FILE=${2:?}; shift 2 ;;
     --portfolio) PORTFOLIO=${2:?}; shift 2 ;;
-    -h|--help)   sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)   sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "未知参数: $1（用 --help 看用法）" >&2; exit 2 ;;
   esac
 done
+if [ "$OFFLINE" -eq 1 ]; then
+  if [ "$WITH_SYSTEMD" -eq 1 ] || [ "$WITH_GUARD" -eq 1 ] || [ -n "$KEY_FILE" ] || [ -n "$PORTFOLIO" ]; then
+    echo "--offline 只安装脚本，不能与服务、守卫或账户配置选项合用" >&2
+    exit 2
+  fi
+  PREFIX=${PREFIX:-"$HOME/.local/opt/coinbase-agent-$(cat "$HERE/VERSION")"}
+else
+  PREFIX=${PREFIX:-"$HOME/.local"}
+fi
 BIN_DIR="${PREFIX}/bin"
 
 say()  { printf '%s\n' "$*"; }
@@ -53,10 +65,12 @@ command -v bash >/dev/null || die "需要 bash"
 NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
 [ "$NODE_MAJOR" -ge 22 ] 2>/dev/null || die "需要 Node.js ≥ 22，当前是 $(node -v 2>/dev/null || echo '未安装')"
 say "  node        $(node -v)"
-if command -v npm >/dev/null; then
-  say "  npm         $(npm -v)"
-else
-  say "  npm         未安装（只影响 --skip-cli 之外的情况）"
+if [ "$OFFLINE" -eq 0 ]; then
+  if command -v npm >/dev/null; then
+    say "  npm         $(npm -v)"
+  else
+    say "  npm         未安装（只影响 --skip-cli 之外的情况）"
+  fi
 fi
 if command -v python3 >/dev/null; then
   say "  python3     $(python3 -V 2>&1 | awk '{print $2}')"
@@ -90,6 +104,10 @@ fi
 
 # ---------- 3. 脚本本体 ----------
 step "安装脚本到 ${BIN_DIR}"
+if [ "$OFFLINE" -eq 1 ]; then
+  mkdir -p "$(dirname "$PREFIX")"
+  mkdir -m 700 "$PREFIX" || die "离线安装需要全新的目录：$PREFIX"
+fi
 mkdir -p "$BIN_DIR/lib"
 for f in "$HERE"/scripts/*.sh; do
   [ -f "$f" ] || continue
@@ -109,6 +127,11 @@ case ":${PATH}:" in
   *) say "  ⚠ ${BIN_DIR} 不在 PATH 里，请加一行：
       export PATH=\"${BIN_DIR}:\$PATH\"" ;;
 esac
+
+if [ "$OFFLINE" -eq 1 ]; then
+  say "离线脚本安装完成。查看用法：$BIN_DIR/cb-config.sh --help"
+  exit 0
+fi
 
 # ---------- 4. 配置文件 ----------
 step "配置"

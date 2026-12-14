@@ -166,4 +166,3 @@ say "  剩下的自己决定："
 say "    - ${CONF_DIR}（配置/账本，用 --purge 才会删）"
 say "    - CDP 私钥文件（仓库从不碰它）"
 exit 0
-

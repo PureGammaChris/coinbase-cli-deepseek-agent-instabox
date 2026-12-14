@@ -1,7 +1,7 @@
 # coinbase-cli-deepseek-agent-instabox
 
-[![CI](https://github.com/xxxxxwater/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml/badge.svg)](https://github.com/xxxxxwater/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml)
-[![version](https://img.shields.io/badge/version-1.1.0-blue.svg)](CHANGELOG.md)
+[![CI](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml/badge.svg)](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml)
+[![version](https://img.shields.io/badge/version-1.3.1--rc.2-blue.svg)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 > **Linux 离线安装预览** · [下载 1.3.1-rc.3](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/releases/tag/v1.3.1-rc.3) · [安装与卸载说明](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/blob/v1.3.1-rc.3/README.md)
@@ -79,13 +79,43 @@ coinbase-stack.service  (oneshot, 开机执行)
 | `docs/GUARD.md` | 守卫的设计：为什么占二进制名、`.js` 约束、被 npm 覆盖后怎么自愈 |
 | `guard/coinbase` | 守卫：占住 `coinbase` 这个名字，拦 `orders create` / `orders cancel`，其它透明转发 |
 | `guard/mcp-proxy.mjs` | MCP 代理：`coinbase mcp` 走它，审 `tools/call` 里会动钱的工具 |
-| `tests/` | 158 条断言：`helper.sh` + `run.sh` + `unit/*.test.sh` |
+| `tests/` | `helper.sh`、`run.sh` 和离线单元测试 `unit/*.test.sh` |
 
-## 一键安装
+## 1.3.1-rc.2 源码安装包
+
+此候选版用于 Linux 上的离线安装评审。包内有本仓库的 Bash 脚本、Node 源码、文档和测试。安装前需在本机准备 Bash、Node.js 22 或更高版本、Python 3、curl 和 GNU coreutils（含 `mktemp` 与支持 `-nT` 的 `mv`）。官方 Coinbase CLI 和 Node 运行时均需另行提供。
+
+从 [GitHub 预发布页](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/releases/tag/v1.3.1-rc.2) 下载 `-source.tar.gz` 安装包和同版本的 `SHA256SUMS`，放在同一空目录。确认第一条命令显示 `OK` 后再解压。请保留 `--offline` 参数，仅复制脚本和共享库，跳过账户诊断。无参运行会启动联网安装流程。
 
 ```bash
-git clone https://github.com/xxxxxwater/coinbase-cli-deepseek-agent-instabox.git && cd coinbase-cli-deepseek-agent-instabox
-./install.sh                                        # 装到 ~/.local/bin
+sha256sum -c SHA256SUMS
+tar -xzf coinbase-agent-1.3.1-rc.2-source.tar.gz
+cd coinbase-agent-1.3.1-rc.2
+./install.sh --offline
+prefix="$HOME/.local/opt/coinbase-agent-1.3.1-rc.2"
+"$prefix/bin/cb-config.sh" --help
+```
+
+本版与 `1.3.1-rc.1` 使用不同目录。安装时先在同级临时目录复制文件，全部复制成功后才移入目标路径。复制失败时临时目录会自动清理，排除错误后可重试。目标目录已经存在时安装会停止，原有文件保持不变。
+
+保留解压目录。从该目录运行 `./uninstall.sh --prefix "$prefix" --yes` 会移除内容与包内一致的已安装脚本和库。用户添加的其他文件、修改过的脚本和账户配置会保留。要重装到原路径，请先用 `rmdir "$prefix/bin" "$prefix"` 移除已空的目录。
+
+此版本的验收范围是离线安装、查看本地帮助与卸载。MCP 和 x402 累计限额仍有待审修复；实盘交易、支付、守卫恢复和 systemd 部署均在本次验收范围之外。关联审查见 [MCP 限额 #3](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/pull/3)、[x402 限额 #31](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/pull/31)、[守卫恢复 #25](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/pull/25) 和 [systemd 安装 #26](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/pull/26)。
+
+维护者可在候选提交上重建同一份归档，复核文件摘要与源码提交。
+
+```bash
+git -c tar.umask=0022 archive --format=tar --prefix=coinbase-agent-1.3.1-rc.2/ HEAD |
+  gzip -n -9 > coinbase-agent-1.3.1-rc.2-source.tar.gz
+gzip -dc coinbase-agent-1.3.1-rc.2-source.tar.gz | git get-tar-commit-id
+sha256sum coinbase-agent-1.3.1-rc.2-source.tar.gz
+```
+
+## 开发环境的联网安装
+
+```bash
+git clone https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox.git && cd coinbase-cli-deepseek-agent-instabox
+./install.sh --yes                                  # 联网安装到 ~/.local/bin
 ./install.sh --systemd --key-file ~/cdp_api_key.json --portfolio <uuid>
 ```
 
@@ -239,7 +269,7 @@ Wants=network-online.target instabox-data-init.service
 ## 测试与 CI
 
 ```bash
-make test      # 158 条断言，纯离线，11 秒
+make test      # 运行离线单元测试
 make check     # 语法 + shellcheck + 测试
 ```
 

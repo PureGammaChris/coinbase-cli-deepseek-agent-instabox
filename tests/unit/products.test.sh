@@ -71,4 +71,79 @@ out=$(bash "$S" --nope 2>&1); rc=$?
 assert_exit "$rc" 2 "未知参数：退出码 2"
 assert_contains "$out" "未知参数" "未知参数：给出提示"
 
+# 真实产品目录可能超过 Linux 的单参数长度限制；桩从文件读，避免测试自己先撞限。
+mkdir "$TESTDIR/catalog-bin"
+cat > "$TESTDIR/catalog-bin/coinbase" <<'STUB'
+#!/usr/bin/env bash
+[ "$1 $2" = "products list" ] || exit 1
+if [ -n "${CATALOG_WARNING:-}" ]; then printf '%s\n' "$CATALOG_WARNING" >&2; fi
+cat "$CATALOG_FILE"
+exit "${CATALOG_EXIT:-0}"
+STUB
+chmod +x "$TESTDIR/catalog-bin/coinbase"
+export CATALOG_FILE="$TESTDIR/catalog.json"
+python3 - "$CATALOG_FILE" <<'FIXTURE'
+import json, sys
+with open(sys.argv[1], "w") as f:
+    json.dump({"products": [
+        {"product_id": f"TEST{i:05}-USD", "quote_currency_id": "USD"}
+        for i in range(5000)
+    ]}, f)
+FIXTURE
+out=$(PATH="$TESTDIR/catalog-bin:$PATH" bash "$S" --search TEST04999 2>&1); rc=$?
+assert_exit "$rc" 0 "大目录也能搜索"
+assert_contains "$out" "TEST04999-USD" "能找到大目录末尾的产品"
+
+for payload in '{"error":"temporarily unavailable"}' '{"accounts":[]}' '{"products":null}' '{"products":[null]}' '{"products":[{}]}' '[]' 'not json'; do
+  for mode in --quote --json; do
+    args=(--quote USD)
+    if [ "$mode" = --json ]; then args+=(--json); fi
+    STUB_PRODUCTS="$payload" bash "$S" "${args[@]}" > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+    assert_exit "$rc" 4 "${mode}：无效的产品列表应标记为接口失败（${payload}）"
+    assert_eq "$(cat "$TESTDIR/out")" "" "${mode}：失败时 stdout 为空"
+    assert_contains "$(cat "$TESTDIR/err")" "产品列表" "${mode}：stderr 指出查询失败"
+  done
+done
+
+printf '%s\n' '{ "products": [] }' > "$CATALOG_FILE"
+PATH="$TESTDIR/catalog-bin:$PATH" CATALOG_WARNING="CLI warning" bash "$S" --json --quote USD \
+  > "$TESTDIR/empty" 2> "$TESTDIR/warning"; rc=$?
+assert_exit "$rc" 0 "空目录与 stderr 警告可以同时出现"
+assert_eq "$(cat "$TESTDIR/empty")" '{ "products": [] }' "JSON 模式原样输出合法空目录"
+assert_contains "$(cat "$TESTDIR/warning")" "CLI warning" "保留 CLI 的 stderr 诊断"
+
+# JSON 输出保留原始字节；先经过 shell 变量会丢掉 NUL 和末尾换行。
+printf '%s' '{"products":[]}' > "$CATALOG_FILE"
+PATH="$TESTDIR/catalog-bin:$PATH" bash "$S" --json --quote USD > "$TESTDIR/out"; rc=$?
+assert_exit "$rc" 0 "无末尾换行的 JSON 合法"
+cmp -s "$CATALOG_FILE" "$TESTDIR/out"; rc=$?
+assert_exit "$rc" 0 "JSON 输出与 CLI 字节完全一致"
+
+printf '%s\000' '{"products":[]}' > "$CATALOG_FILE"
+for mode in --quote --json; do
+  args=(--quote USD)
+  if [ "$mode" = --json ]; then args+=(--json); fi
+  PATH="$TESTDIR/catalog-bin:$PATH" bash "$S" "${args[@]}" > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+  assert_exit "$rc" 4 "${mode}：JSON 后的 NUL 必须被拒绝"
+  assert_eq "$(cat "$TESTDIR/out")" "" "${mode}：不返回经过修改的目录"
+done
+
+for mode in --quote --json; do
+  args=(--quote USD)
+  if [ "$mode" = --json ]; then args+=(--json); fi
+  for limit in invalid -1; do
+    PATH="$TESTDIR/catalog-bin:$PATH" CATALOG_EXIT=1 bash "$S" "${args[@]}" --limit "$limit" > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+    assert_exit "$rc" 2 "${mode}：无效 --limit $limit 优先返回用法错误"
+    assert_eq "$(cat "$TESTDIR/out")" "" "${mode}：无效 --limit 不输出目录"
+  done
+done
+bash "$S" --limit > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+assert_exit "$rc" 2 "缺少 --limit 参数返回用法错误"
+
+printf '%s\n' '{ "products": [] }' > "$CATALOG_FILE"
+PATH="$TESTDIR/catalog-bin:$PATH" CATALOG_EXIT=1 bash "$S" --json --quote USD \
+  > "$TESTDIR/out" 2> "$TESTDIR/err"; rc=$?
+assert_exit "$rc" 4 "CLI 失败即使输出了合法 JSON 也要退出 4"
+assert_eq "$(cat "$TESTDIR/out")" "" "CLI 失败时不暴露部分目录结果"
+
 finish

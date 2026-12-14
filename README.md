@@ -1,6 +1,6 @@
 # coinbase-cli-deepseek-agent-instabox
 
-[![CI](https://github.com/xxxxxwater/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml/badge.svg)](https://github.com/xxxxxwater/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml)
+[![CI](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml/badge.svg)](https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox/actions/workflows/ci.yml)
 [![version](https://img.shields.io/badge/version-1.1.0-blue.svg)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -17,6 +17,8 @@
 ## DeepSeek V4.1 Flash 1214
 
 [官方更新说明](https://api-docs.deepseek.com/zh-cn/updates/)确认 API 沿用 `deepseek-flash`。运行 `scripts/ds-model.sh` 自动选型时，即使旧别名排在前面，也优先选择该 ID。显式 `--model` 仍优先。自托管服务可先用 `--list-models` 核对可用名称。给原命令加 `--dry-run` 可预览最终选择的模型 ID。预览只请求模型目录，跳过配置写入、推理和 CLI 试跑。模型更新不改变账户、交易授权或桌面权限。
+
+当前源码支持用 `/status` 区分正在执行与下一条消息的模型。清空同一聊天待执行消息请用 [`/stop all`](docs/TELEGRAM-RELAY.md#flash-1214-和长任务)。离线安装预览包的命令以对应标签内的说明为准。
 
 ## 它能做什么
 
@@ -88,7 +90,7 @@ coinbase-stack.service  (oneshot, 开机执行)
 ## 一键安装
 
 ```bash
-git clone https://github.com/xxxxxwater/coinbase-cli-deepseek-agent-instabox.git && cd coinbase-cli-deepseek-agent-instabox
+git clone https://github.com/PureGammaChris/coinbase-cli-deepseek-agent-instabox.git && cd coinbase-cli-deepseek-agent-instabox
 ./install.sh                                        # 装到 ~/.local/bin
 ./install.sh --systemd --key-file ~/cdp_api_key.json --portfolio <uuid>
 ```

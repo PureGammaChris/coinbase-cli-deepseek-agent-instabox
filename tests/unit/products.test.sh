@@ -94,7 +94,8 @@ out=$(PATH="$TESTDIR/catalog-bin:$PATH" bash "$S" --search TEST04999 2>&1); rc=$
 assert_exit "$rc" 0 "大目录也能搜索"
 assert_contains "$out" "TEST04999-USD" "能找到大目录末尾的产品"
 
-for payload in '{"error":"temporarily unavailable"}' '{"accounts":[]}' '{"products":null}' '{"products":[null]}' '{"products":[{}]}' '[]' 'not json'; do
+for payload in '{"error":"temporarily unavailable"}' '{"errorType":"unavailable","products":[]}' \
+    '{"accounts":[]}' '{"products":null}' '{"products":[null]}' '{"products":[{}]}' '[]' 'not json'; do
   for mode in --quote --json; do
     args=(--quote USD)
     if [ "$mode" = --json ]; then args+=(--json); fi

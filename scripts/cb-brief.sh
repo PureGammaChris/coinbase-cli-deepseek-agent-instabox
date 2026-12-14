@@ -108,7 +108,9 @@ try:
     d=json.load(sys.stdin)
 except ValueError:
     sys.exit(1)
-if not isinstance(d, dict) or "errorType" in d or not isinstance(d.get("accounts"), list):
+if not isinstance(d, dict) or not isinstance(d.get("accounts"), list):
+    sys.exit(1)
+if any(d.get(key) for key in ("error", "errorType", "errorMessage")):
     sys.exit(1)
 
 rows = []

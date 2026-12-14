@@ -157,6 +157,9 @@ if response.returncode:
     reason = data.get("errorMessage") if isinstance(data, dict) else None
     print(f"接口调用失败：{reason}" if reason else "接口调用失败", file=sys.stderr)
     raise SystemExit(4)
+if isinstance(data, dict) and any(data.get(key) for key in ("error", "errorType", "errorMessage")):
+    print("产品列表接口返回错误", file=sys.stderr)
+    raise SystemExit(4)
 items = data.get("products") if isinstance(data, dict) else None
 if not isinstance(items, list) or not all(
     isinstance(item, dict) and isinstance(item.get("product_id"), str) and item["product_id"]

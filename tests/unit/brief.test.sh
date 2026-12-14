@@ -7,13 +7,6 @@ B="$ROOT/scripts/cb-brief.sh"
 export NO_COLOR=1
 export XDG_CACHE_HOME="$TESTDIR/cache"
 export COINBASE_PORTFOLIO_ID="11111111-1111-1111-1111-111111111111"
-export CB_MARKET_FIXTURE_DIR="$TESTDIR/market"
-mkdir -p "$CB_MARKET_FIXTURE_DIR"
-printf '{"fastestFee":1}\n' > "$CB_MARKET_FIXTURE_DIR/mempool.json"
-
-export CB_MARKET_FIXTURE_DIR="$TESTDIR/market"
-mkdir -p "$CB_MARKET_FIXTURE_DIR"
-printf '{"fastestFee":1}\n' > "$CB_MARKET_FIXTURE_DIR/mempool.json"
 
 FIX="$TESTDIR/feeds"; mkdir -p "$FIX"
 # 市场段默认开启；固定所有外部输入，避免单元测试隐式出网。
@@ -107,6 +100,10 @@ out=$(STUB_DENY="$COINBASE_PORTFOLIO_ID" run --no-market --news 0 --candles 0); 
 assert_exit "$rc" 1 "余额接口返回错误 JSON 时，简报退出码 1"
 assert_contains "$out" "（不可用：coinbase balance 返回无效账户数据）" "余额段明确报告接口数据不可用"
 assert_not_contains "$out" "余额均为 0" "组合不可访问时不能显示零余额"
+
+out=$(STUB_BALANCE='{"accounts":[],"error":"temporarily unavailable"}' run --no-market --news 0 --candles 0); rc=$?
+assert_exit "$rc" 1 "空账户数组不能覆盖接口明确返回的错误"
+assert_not_contains "$out" "余额均为 0" "错误响应中的空账户数组不能当成零余额"
 
 BAD="$TESTDIR/bad"; mkdir -p "$BAD"
 printf 'not xml at all <<<' > "$BAD/sec_press.xml"

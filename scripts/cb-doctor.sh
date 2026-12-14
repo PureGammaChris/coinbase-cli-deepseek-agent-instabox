@@ -241,7 +241,8 @@ try:
 except (ValueError, RecursionError):
     payload = None
 
-if result.returncode == 0 and isinstance(payload, dict):
+if (result.returncode == 0 and isinstance(payload, dict)
+        and not any(payload.get(key) for key in ("error", "errorType", "errorMessage"))):
     if check == "permissions":
         names = ("can_view", "can_trade", "can_transfer")
         if all(isinstance(payload.get(name), bool) for name in names):

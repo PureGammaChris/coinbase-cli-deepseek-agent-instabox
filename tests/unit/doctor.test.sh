@@ -110,6 +110,10 @@ out=$(STUB_PERM='{"can_view":"false","can_trade":false,"can_transfer":false}' \
   STUB_BALANCE='{"accounts":[null]}' bash "$DOC" --json)
 assert_eq "$(check_result api.permissions <<< "$out")" fail "字符串权限值不当作布尔值"
 assert_eq "$(check_result portfolio.balance <<< "$out")" fail "数组内的畸形账户不算通过"
+out=$(STUB_PERM='{"errorType":"unauthorized","can_view":false,"can_trade":false,"can_transfer":false}' \
+  STUB_BALANCE='{"error":"temporarily unavailable","accounts":[]}' bash "$DOC" --json)
+assert_eq "$(check_result api.permissions <<< "$out")" fail "权限字段齐全也不能覆盖接口错误"
+assert_eq "$(check_result portfolio.balance <<< "$out")" fail "空账户数组不能覆盖接口错误"
 out=$(STUB_PERM_RC=7 STUB_BALANCE_RC=8 bash "$DOC" --json)
 assert_eq "$(check_result api.permissions <<< "$out")" fail "权限 CLI 非零退出：成功形状不能覆盖失败"
 assert_eq "$(check_result portfolio.balance <<< "$out")" fail "余额 CLI 非零退出：成功形状不能覆盖失败"
